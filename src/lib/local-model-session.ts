@@ -13,9 +13,7 @@ export interface LocalModelState {
   phase: 'unselected' | 'idle' | 'checking' | 'loading' | 'ready' | 'switching' | 'error';
   progress: number;
   progressText: string;
-  gpu: string;
   busy: boolean;
-  stopping: boolean;
   error: { message: string; detail?: string } | null;
 }
 interface SessionOptions {
@@ -54,9 +52,7 @@ export class LocalModelSession {
       phase: modelId === null ? 'unselected' : 'idle',
       progress: 0,
       progressText: 'Choose a local model to begin.',
-      gpu: 'No local model loaded',
       busy: false,
-      stopping: false,
       error: null,
     };
   }
@@ -81,13 +77,12 @@ export class LocalModelSession {
     const profile = this.state.model;
     this.engine?.dispose();
     this.engine = null;
-    this.update({ phase: 'checking', progress: 0, error: null, busy: false, stopping: false });
+    this.update({ phase: 'checking', progress: 0, error: null, busy: false });
     try {
-      const gpu = await this.checkSupport();
+      await this.checkSupport();
       if (epoch !== this.epoch) return;
       this.update({
         phase: 'loading',
-        gpu,
         progressText: `Loading ${profile.label}. The first download may take several minutes…`,
       });
       const engine = await this.createEngine({
@@ -105,7 +100,6 @@ export class LocalModelSession {
           this.update({
             phase: 'error',
             busy: false,
-            stopping: false,
             error: explainError(error, profile),
           });
         },
@@ -125,7 +119,6 @@ export class LocalModelSession {
       this.update({
         phase: 'error',
         error: explainError(error, profile),
-        gpu: this.state.phase === 'checking' ? 'WebGPU check failed' : this.state.gpu,
       });
     }
   }
@@ -229,7 +222,7 @@ export class LocalModelSession {
           this.update({ phase: 'error', error: explainError(inferenceError ?? error, profile) });
         }
       }
-      if (epoch === this.epoch) this.update({ busy: false, stopping: false });
+      if (epoch === this.epoch) this.update({ busy: false });
     }
   }
 

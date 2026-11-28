@@ -1,7 +1,6 @@
 import type {
   CatalogSource,
   GenomeSource,
-  GenomeConfig,
   MatchResult,
   ModelProfile,
   ModelChunk,
@@ -90,12 +89,10 @@ export interface ChatState {
   stopping: boolean;
   genome: GenomeSource;
   preparationJourney: Journey;
-  config: GenomeConfig | null;
   messages: ChatMessage[];
   error: { message: string } | null;
   progressText: string;
   indexReady: boolean;
   matchCount: number;
-  excludedCount: number;
   matchCacheInfo: CacheInfo | null;
 }

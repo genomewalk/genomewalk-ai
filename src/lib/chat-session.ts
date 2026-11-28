@@ -117,13 +117,11 @@ export class ChatSession {
       stopping: false,
       genome: genomeSource,
       preparationJourney: createJourney(),
-      config: null,
       messages: [],
       error: null,
       progressText: '',
       indexReady: false,
       matchCount: 0,
-      excludedCount: 0,
       matchCacheInfo: null,
     };
   }
@@ -181,11 +179,9 @@ export class ChatSession {
       genome: this.genome,
       switching: false,
       messages: [],
-      config: null,
       error: null,
       indexReady: false,
       matchCount: 0,
-      excludedCount: 0,
       matchCacheInfo: null,
     });
     await this.prepare();
@@ -205,7 +201,6 @@ export class ChatSession {
       throw new Error(
         'The genome or catalog changed. Start a new conversation before combining evidence.',
       );
-    this.update({ config });
     if (this.prepared?.identity === key) {
       const { source, total, result } = this.prepared;
       for (const step of ['catalog', 'matching', 'index'])
@@ -248,7 +243,6 @@ export class ChatSession {
     this.update({
       indexReady: true,
       matchCount: result.matches.length,
-      excludedCount: result.issues.length,
     });
     return this.prepared;
   }
@@ -632,7 +626,6 @@ export class ChatSession {
         phase: 'stopped',
         indexReady: false,
         matchCount: 0,
-        excludedCount: 0,
         preparationJourney: createJourney(),
         matchCacheInfo: this.matchCache.clear(),
       });
