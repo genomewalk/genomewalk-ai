@@ -167,7 +167,7 @@ export function RequestJourney({ message }: { message: ChatMessage }) {
               ['Earlier exchanges', number(context.historyTurns)],
               [
                 'Input size',
-                `${number(context.inputBytes)} of ${number(context.inputByteLimit)} bytes`,
+                `${number(context.inputTokens)} of ${number(context.inputTokenLimit)} tokens`,
               ],
             ]}
           />

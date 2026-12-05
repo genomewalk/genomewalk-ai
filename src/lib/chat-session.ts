@@ -41,7 +41,10 @@ import { recordLimit } from '../config/evidence-answer.ts';
 
 interface SessionOptions {
   fetchImpl?: Fetcher;
-  local?: Pick<LocalModelSession, 'state' | 'reserve' | 'release' | 'completePrivate'>;
+  local?: Pick<
+    LocalModelSession,
+    'state' | 'reserve' | 'release' | 'completePrivate' | 'countPromptTokens'
+  >;
   matcher?: typeof matchLocalGenome;
   identify?: typeof identifyLocalGenome;
   genomeSource?: GenomeSource;
@@ -474,7 +477,13 @@ export class ChatSession {
       status: 'running',
       summary: 'Resolving the latest question and any references locally…',
     });
-    const planning = buildLocalQueryContext(question, this.history, lease.model, summary);
+    const planning = await buildLocalQueryContext(
+      this.local.countPromptTokens,
+      question,
+      this.history,
+      lease.model,
+      summary,
+    );
     const { messages: queryMessages, generation, ...historyBudget } = planning;
     let queryRequest: ModelRequest | undefined;
     const { raw, finishReason } = await readCompletion(
@@ -549,11 +558,20 @@ export class ChatSession {
       .load(ranked.slice(0, recordLimit(plan)).flatMap((row) => (row.pmids ?? '').split(',')))
       .catch(() => ({}));
     signal.throwIfAborted();
-    const context = buildAnswerContext(question, ranked, prepared.result, lease.model, plan, {
-      publicationLabels,
-      history: this.history,
-      summary: prepared.summary,
-    });
+    const context = await buildAnswerContext(
+      this.local.countPromptTokens,
+      question,
+      ranked,
+      prepared.result,
+      lease.model,
+      plan,
+      {
+        publicationLabels,
+        history: this.history,
+        summary: prepared.summary,
+      },
+    );
+    signal.throwIfAborted();
     const { messages, ...details } = context;
     this.updateMessage(id, { context: details });
     this.step(id, 'context', { data: { messages, ...details } });
@@ -568,7 +586,7 @@ export class ChatSession {
         this.updateMessage(id, { context: { ...details, submitted: true }, evidenceAnswer: true });
         this.step(id, 'context', {
           status: 'complete',
-          summary: `${context.included} current records sent · ${context.historyTurns} earlier turns · ${context.inputBytes.toLocaleString()} input bytes`,
+          summary: `${context.included} current records sent · ${context.historyTurns} earlier turns · ${context.inputTokens.toLocaleString()} input tokens`,
           data: { ...details, submitted: true, request: structuredClone(request) },
         });
         this.step(id, 'answer', {

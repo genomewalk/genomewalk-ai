@@ -157,7 +157,9 @@ export interface ModelChunk {
   }[];
   usage?: ChatCompletionChunk['usage'];
 }
+export type CountPromptTokens = (request: ModelRequest) => number | Promise<number>;
 export interface ModelEngine {
+  countPromptTokens: CountPromptTokens;
   complete(request: ModelRequest): AsyncIterable<ModelChunk>;
   reset(): Promise<void>;
   interrupt(): void;

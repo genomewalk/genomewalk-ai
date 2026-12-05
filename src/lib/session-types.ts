@@ -25,7 +25,7 @@ export interface RankedRecord extends RankedHit {
   record: ReturnType<typeof compactMatch>;
   searchText: string;
 }
-export type AnswerContext = Omit<ReturnType<typeof buildAnswerContext>, 'messages'>;
+export type AnswerContext = Omit<Awaited<ReturnType<typeof buildAnswerContext>>, 'messages'>;
 export interface StepData extends Partial<AnswerContext> {
   source?: CatalogSource;
   total?: number;

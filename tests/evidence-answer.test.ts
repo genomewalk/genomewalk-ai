@@ -1,3 +1,4 @@
+import { testTokenCount } from './helpers/inference.ts';
 import { buildCatalogSummary } from '../src/lib/catalog-summary.ts';
 import type { SearchPlan } from '../src/lib/types.ts';
 import test from 'node:test';
@@ -20,10 +21,10 @@ const sourceLinks = (record: ReturnType<typeof buildAnswerReference>['records'][
   );
 
 const context = (candidates = rows) =>
-  buildAnswerContext(fixture.question, candidates, result, LOCAL_MODELS[0]!, plan);
+  buildAnswerContext(testTokenCount, fixture.question, candidates, result, LOCAL_MODELS[0]!, plan);
 
-test('answer candidates preserve every source field and link without duplicate URLs', () => {
-  const c = context([rows[0]!, rows[1]!, rows[3]!]);
+test('answer candidates preserve every source field and link without duplicate URLs', async () => {
+  const c = await context([rows[0]!, rows[1]!, rows[3]!]);
   const before = structuredClone(c.recordReference);
   const reference = buildAnswerReference(c.recordReference);
   assert.equal(
@@ -78,8 +79,10 @@ test('answer candidates preserve every source field and link without duplicate U
   assert.ok(sourceLinks(reference.records[0]!).some((s) => s.link.includes('/gene/?term=CDKN2B')));
 });
 
-test('publication links and absence remain source facts, never paper contents', () => {
-  const c = context(rows.slice(0, 2).map((row, i) => ({ ...row, pmids: i ? '12345,67890' : '' })));
+test('publication links and absence remain source facts, never paper contents', async () => {
+  const c = await context(
+    rows.slice(0, 2).map((row, i) => ({ ...row, pmids: i ? '12345,67890' : '' })),
+  );
   const reference = buildAnswerReference(c.recordReference);
   assert.match(reference.records[0]!.description, /No publication links are supplied/);
   assert.match(
@@ -92,12 +95,20 @@ test('publication links and absence remain source facts, never paper contents', 
   ]);
 });
 
-test('prepared citation labels reach the answer and inspector without changing evidence or URLs', () => {
+test('prepared citation labels reach the answer and inspector without changing evidence or URLs', async () => {
   const candidates = [{ ...rows[0]!, pmids: '12345,67890' }];
-  const original = context(candidates);
-  const labeled = buildAnswerContext(fixture.question, candidates, result, LOCAL_MODELS[0]!, plan, {
-    publicationLabels: { '12345': 'Example et al., Journal 2020', '67890': null },
-  });
+  const original = await context(candidates);
+  const labeled = await buildAnswerContext(
+    testTokenCount,
+    fixture.question,
+    candidates,
+    result,
+    LOCAL_MODELS[0]!,
+    plan,
+    {
+      publicationLabels: { '12345': 'Example et al., Journal 2020', '67890': null },
+    },
+  );
   assert.deepEqual(labeled.consideredRows, original.consideredRows);
   const reference = buildAnswerReference(labeled.recordReference);
   const publications = labeled.recordReference.records[0]!.fields.find(
@@ -122,8 +133,8 @@ test('prepared citation labels reach the answer and inspector without changing e
   assert.match(labeled.messages.at(-1)!.content, /Example et al., Journal 2020/);
 });
 
-test('fresh answer inputs contain only the current candidates and preserve source details', () => {
-  const c = context([rows[3]!]);
+test('fresh answer inputs contain only the current candidates and preserve source details', async () => {
+  const c = await context([rows[3]!]);
   assert.equal(c.messages.length, 2);
   assert.equal(c.recordReference.records.length, 1);
   const record = buildAnswerReference(c.recordReference).records[0]!;
@@ -131,14 +142,14 @@ test('fresh answer inputs contain only the current candidates and preserve sourc
   assert.ok(sourceLinks(record).length);
 });
 
-test('answers share one prompt and use model defaults while query generation stays fixed', () => {
-  const baseline = context();
+test('answers share one prompt and use model defaults while query generation stays fixed', async () => {
+  const baseline = await context();
   const history = [{ question: 'Earlier question', answer: 'Earlier answer' }];
   for (const model of LOCAL_MODELS) {
-    const c = buildAnswerContext(fixture.question, rows, result, model, plan);
+    const c = await buildAnswerContext(testTokenCount, fixture.question, rows, result, model, plan);
     assert.deepEqual(c.messages, baseline.messages);
     assert.deepEqual(c.generation, baseline.generation);
-    const overview = buildAnswerContext('Overview', rows, result, model, {
+    const overview = await buildAnswerContext(testTokenCount, 'Overview', rows, result, model, {
       overview: true,
     });
     assert.equal(
@@ -148,8 +159,12 @@ test('answers share one prompt and use model defaults while query generation sta
     for (const answerContext of [
       c,
       overview,
-      buildAnswerContext('Explain it', rows, result, model, plan, { history }),
-      buildAnswerContext('What is DNA?', rows, result, model, plan, { history }),
+      await buildAnswerContext(testTokenCount, 'Explain it', rows, result, model, plan, {
+        history,
+      }),
+      await buildAnswerContext(testTokenCount, 'What is DNA?', rows, result, model, plan, {
+        history,
+      }),
     ]) {
       assert.equal(answerContext.messages[0]!.content, ANSWER_PROMPT);
       const request = localModelRequest(model, answerContext.messages, answerContext.generation);
@@ -161,11 +176,12 @@ test('answers share one prompt and use model defaults while query generation sta
       assert.equal(request.response_format, undefined);
       assert.deepEqual(request.extra_body, model.extraBody);
       assert.equal(request.max_tokens, 2048);
-      assert.equal(answerContext.responseTokenLimit, model.contextWindowTokens);
-      assert.ok(answerContext.inputBytes <= answerContext.inputByteLimit);
+      assert.equal(answerContext.responseTokenLimit, request.max_tokens);
+      assert.ok(answerContext.inputTokens <= answerContext.inputTokenLimit);
     }
     for (const previous of [[], history]) {
-      const route = buildLocalQueryContext(
+      const route = await buildLocalQueryContext(
+        testTokenCount,
         'Explain the records',
         previous,
         model,
@@ -184,8 +200,8 @@ test('answers share one prompt and use model defaults while query generation sta
   }
 });
 
-test('missing candidates remain an empty list rather than a negative genome finding', () => {
-  const c = context([]);
+test('missing candidates remain an empty list rather than a negative genome finding', async () => {
+  const c = await context([]);
   assert.equal(
     c.messages.at(-1)!.content,
     `Matched variant records:\n[]\n\n${buildCatalogSummary(rows)}\n\nSearch topic: ${plan.query}\n\nQuestion: ${fixture.question}`,
@@ -194,13 +210,13 @@ test('missing candidates remain an empty list rather than a negative genome find
   assert.equal(c.recordReference.records.length, 0);
 });
 
-test('rsIDs and source URLs survive, while malformed or missing identifiers are not guessed', () => {
+test('rsIDs and source URLs survive, while malformed or missing identifiers are not guessed', async () => {
   const candidates = [
     { ...rows[0]!, rsids: '6413458' },
     { ...rows[1]!, rsids: '148559653|rs267607614|148559653|rs0|123/?private=value|not-an-rsid' },
     { ...rows[2]!, rsids: '', call: { ...rows[2]!.call, id: 'rs99999' } },
   ];
-  const c = context(candidates);
+  const c = await context(candidates);
   const reference = buildAnswerReference(c.recordReference);
   assert.deepEqual(
     reference.records[0]!.variants.map((v) => v.name),

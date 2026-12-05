@@ -1,6 +1,6 @@
 import { buildCatalogSummary } from '../src/lib/catalog-summary.ts';
 import type { ModelRequest, SearchPlan } from '../src/lib/types.ts';
-import { fakeEngine, fakeSearch } from './helpers/inference.ts';
+import { testTokenCount, fakeEngine, fakeSearch } from './helpers/inference.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rankSemantic } from '../src/lib/evidence-ranking.ts';
@@ -190,24 +190,25 @@ test('each question searches the full pool, answers once and preserves history',
   session.dispose();
 });
 
-test('a small context omits whole candidates and stays within the topic limit', () => {
+test('a small context omits whole candidates and stays within the topic limit', async () => {
   const plan: SearchPlan = { query: 'synthetic topic' };
   const profile = { ...getModelProfile('qwen3.5-9b'), contextWindowTokens: 9000 };
-  const c = buildAnswerContext('Question', records, result, profile, plan);
+  const c = await buildAnswerContext(testTokenCount, 'Question', records, result, profile, plan);
   assert.ok(c.included < RECORD_LIMIT.topic);
   assert.ok(c.consideredRows.some((row) => row.status === 'context_budget'));
-  assert.ok(c.inputBytes <= c.inputByteLimit);
+  assert.ok(c.inputTokens <= c.inputTokenLimit);
   assert.equal(c.historyTurns, 0);
 });
 
-test('a third record exceeding the context budget is omitted whole without taking a lower-ranked substitute', () => {
+test('a third record exceeding the context budget is omitted whole without taking a lower-ranked substitute', async () => {
   const candidates = [
     records[0]!,
     records[1]!,
     { ...records[2]!, conditions: 'Condition '.repeat(5000) },
     records[3]!,
   ];
-  const context = buildAnswerContext(
+  const context = await buildAnswerContext(
+    testTokenCount,
     'Review',
     candidates,
     result,
@@ -223,5 +224,5 @@ test('a third record exceeding the context budget is omitted whole without takin
     context.recordReference.records.map((record) => record.gene),
     ['SYNTHETIC0', 'SYNTHETIC1'],
   );
-  assert.ok(context.inputBytes <= context.inputByteLimit);
+  assert.ok(context.inputTokens <= context.inputTokenLimit);
 });

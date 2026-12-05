@@ -1,4 +1,4 @@
-import type { ModelProfile, SearchPlan } from './types.ts';
+import type { ModelProfile, SearchPlan, CountPromptTokens } from './types.ts';
 import type { ConversationTurn } from './conversation-context.ts';
 import { LOCAL_QUERY_PROMPT } from '../prompts/query.ts';
 import { QUERY_GENERATION } from '../config/search.ts';
@@ -15,12 +15,13 @@ export function parseLocalQuery(text: string): SearchPlan {
 }
 
 export function buildLocalQueryContext(
+  countPromptTokens: CountPromptTokens,
   question: string,
   previous: ConversationTurn[],
   profile: ModelProfile,
   summary: string,
 ) {
-  return fitConversation(previous, profile, {
+  return fitConversation(countPromptTokens, previous, profile, {
     system: `${summary}\n\n${LOCAL_QUERY_PROMPT}`,
     question,
     generation: QUERY_GENERATION,

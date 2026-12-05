@@ -24,7 +24,7 @@ export const RETRIEVAL = Object.freeze({
 // JSON grammar already constrains every generated token. WebLLM 0.2.87's
 // enable_thinking:false prepends literal <think> tags OUTSIDE that grammar.
 // Omit that convenience prefix for planning; never repair the returned JSON.
-export const QUERY_GENERATION: Generation = Object.freeze({
+export const QUERY_GENERATION: Generation & { max_tokens: number } = Object.freeze({
   // Fixed query generation settings; answer calls use the model profile's defaults.
   temperature: 0,
   top_p: 1,

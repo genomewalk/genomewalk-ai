@@ -2,7 +2,7 @@ import { buildCatalogSummary } from '../src/lib/catalog-summary.ts';
 import type { Fetcher } from '../src/vendor/genomewalk/io/types.ts';
 import type { GenomeSource } from '../src/lib/types.ts';
 import type { GenomeConfig, MatchResult, SearchPlan, ModelRequest } from '../src/lib/types.ts';
-import { fakeEngine, fakeSearch } from './helpers/inference.ts';
+import { testTokenCount, fakeEngine, fakeSearch } from './helpers/inference.ts';
 import { parseLocalQuery } from '../src/lib/local-query.ts';
 import { compactMatch } from '../src/lib/match-reference.ts';
 import test from 'node:test';
@@ -143,7 +143,7 @@ test('semantic documents exclude allele calls and exclude frequencies, classific
   );
 });
 
-test('readable input preserves actual evidence and every source link without internal metadata or repeated raw fields', () => {
+test('readable input preserves actual evidence and every source link without internal metadata or repeated raw fields', async () => {
   const compact = compactMatch(rows[0]!);
   assert.equal(
     compact.variant,
@@ -176,7 +176,8 @@ test('readable input preserves actual evidence and every source link without int
   ])
     assert.equal(field in compact, false);
   for (const profile of LOCAL_MODELS) {
-    const context = buildAnswerContext(
+    const context = await buildAnswerContext(
+      testTokenCount,
       'Review hearing',
       [...rows].reverse(),
       result,
@@ -185,12 +186,20 @@ test('readable input preserves actual evidence and every source link without int
     );
     assert.equal(context.included, 5);
     assert.equal(context.recordReference.records[0]!.gene, 'SYNTHETIC5');
-    assert.ok(context.inputBytes <= context.inputByteLimit);
+    assert.ok(context.inputTokens <= context.inputTokenLimit);
     assert.ok(!JSON.stringify(context.messages).includes('SENTINEL'));
     assert.equal(
       context.messages[0]!.content,
-      buildAnswerContext('Review hearing', rows, result, LOCAL_MODELS[0]!, plan).messages[0]!
-        .content,
+      (
+        await buildAnswerContext(
+          testTokenCount,
+          'Review hearing',
+          rows,
+          result,
+          LOCAL_MODELS[0]!,
+          plan,
+        )
+      ).messages[0]!.content,
     );
   }
 });
@@ -240,11 +249,15 @@ test('separate source lists never become invented condition-specific classificat
   assert.equal(Object.hasOwn(reference, 'conflictingClassifications'), false);
 });
 
-test('topic and overview limits preserve rank and allow a smaller shortlist', () => {
+test('topic and overview limits preserve rank and allow a smaller shortlist', async () => {
   const profile = getModelProfile('qwen3.5-9b');
-  const topic = buildAnswerContext('Compare', rows, result, profile, plan);
-  const overview = buildAnswerContext('Overview', rows, result, profile, { overview: true });
-  const two = buildAnswerContext('Compare', rows, result, profile, plan, { maxNewRecords: 2 });
+  const topic = await buildAnswerContext(testTokenCount, 'Compare', rows, result, profile, plan);
+  const overview = await buildAnswerContext(testTokenCount, 'Overview', rows, result, profile, {
+    overview: true,
+  });
+  const two = await buildAnswerContext(testTokenCount, 'Compare', rows, result, profile, plan, {
+    maxNewRecords: 2,
+  });
   assert.equal(topic.maxNewRecords, 5);
   assert.equal(topic.included, 5);
   assert.equal(overview.maxNewRecords, 3);
@@ -252,9 +265,10 @@ test('topic and overview limits preserve rank and allow a smaller shortlist', ()
   assert.equal(two.included, 2);
   assert.deepEqual(topic.recordReference.records.slice(0, 2), two.recordReference.records);
   assert.equal(topic.omitted, rows.length - 5);
-  assert.throws(
+  await assert.rejects(
     () =>
       buildAnswerContext(
+        testTokenCount,
         'Overview',
         rows,
         result,
@@ -265,9 +279,12 @@ test('topic and overview limits preserve rank and allow a smaller shortlist', ()
     /New-record limit/,
   );
   for (const maxNewRecords of [0, 6, 10, 2.5, '2']) {
-    assert.throws(
-      // @ts-expect-error Invalid limits from untyped input.
-      () => buildAnswerContext('Compare', rows, result, profile, plan, { maxNewRecords }),
+    await assert.rejects(
+      () =>
+        buildAnswerContext(testTokenCount, 'Compare', rows, result, profile, plan, {
+          // @ts-expect-error Invalid limits from untyped input.
+          maxNewRecords,
+        }),
       /New-record limit/,
     );
   }
@@ -319,12 +336,20 @@ test('field descriptions keep calls, classification conflicts and unknown review
   assert.equal(compactMatch({ ...row, stars: 0 }).review, '0 stars: criteria provided.');
 });
 
-test('context reserves room for whole records before fitting complete conversation turns', () => {
+test('context reserves room for whole records before fitting complete conversation turns', async () => {
   const profile = getModelProfile('qwen3-4b');
   const huge = { ...rows[0]!, conditions: 'Condition '.repeat(5000) };
-  const context = buildAnswerContext('Review', [huge, ...rows.slice(1)], result, profile, plan, {
-    maxNewRecords: 3,
-  });
+  const context = await buildAnswerContext(
+    testTokenCount,
+    'Review',
+    [huge, ...rows.slice(1)],
+    result,
+    profile,
+    plan,
+    {
+      maxNewRecords: 3,
+    },
+  );
   assert.equal(context.consideredRows[0]!.status, 'context_budget');
   assert.equal(context.included, 2);
   assert.ok(
@@ -334,19 +359,64 @@ test('context reserves room for whole records before fitting complete conversati
   const previous = [
     { question: 'Verified earlier question', answer: 'UNVERIFIED_ANSWER', records: [] },
   ];
-  const followup = buildAnswerContext('Which one?', rows, result, profile, plan, {
-    history: previous,
-  });
+  const followup = await buildAnswerContext(
+    testTokenCount,
+    'Which one?',
+    rows,
+    result,
+    profile,
+    plan,
+    {
+      history: previous,
+    },
+  );
   assert.equal(followup.historyTurns, 1);
-  assert.equal(followup.inputByteLimit, profile.contextWindowTokens - 4096 - 768);
+  assert.equal(followup.inputTokenLimit, profile.contextWindowTokens - 2048);
   assert.equal(followup.messages[1]!.content, 'Verified earlier question');
   assert.ok(JSON.stringify(followup.messages).includes('UNVERIFIED_ANSWER'));
-  const hugeHistory = buildAnswerContext('Which?', rows, result, profile, plan, {
-    history: [{ question: 'x'.repeat(50000), answer: 'Old answer' }],
-  });
+  const hugeHistory = await buildAnswerContext(
+    testTokenCount,
+    'Which?',
+    rows,
+    result,
+    profile,
+    plan,
+    {
+      history: [{ question: 'x'.repeat(50000), answer: 'Old answer' }],
+    },
+  );
   assert.equal(hugeHistory.included, 5);
   assert.equal(hugeHistory.historyTurns, 0);
   assert.equal(hugeHistory.omittedHistoryTurns, 1);
+});
+
+test('an 8K model admits five complete records when its tokenizer says they fit', async () => {
+  const profile = { ...LOCAL_MODELS[0]!, contextWindowTokens: 8192 };
+  // Model a tokenizer that encodes runs of text compactly.
+  const count = (request: ModelRequest) => Math.ceil(testTokenCount(request) / 4);
+  const context = await buildAnswerContext(count, 'Review hearing', rows, result, profile, plan);
+  const textBytes = Buffer.byteLength(context.messages.map((m) => m.content).join(''));
+  assert.ok(textBytes > profile.contextWindowTokens);
+  assert.equal(context.included, 5);
+  assert.equal(context.inputTokenLimit, 6144);
+  assert.equal(context.inputTokens, count({ messages: context.messages, stream: true }));
+});
+
+test('tokenizer failures surface instead of marking a candidate as too large', async () => {
+  const error = new Error('Tokenizer unavailable');
+  await assert.rejects(
+    buildAnswerContext(
+      () => {
+        throw error;
+      },
+      'Review hearing',
+      rows,
+      result,
+      LOCAL_MODELS[0]!,
+      plan,
+    ),
+    (actual) => actual === error,
+  );
 });
 
 test('local query parsing is schema validation, never heuristic repairs or keyword routing', () => {
@@ -356,22 +426,29 @@ test('local query parsing is schema validation, never heuristic repairs or keywo
   assert.deepEqual(parseLocalQuery('{"overview":true}'), { overview: true });
 });
 
-test('fresh search preserves supplied source facts without prior conversation', () => {
+test('fresh search preserves supplied source facts without prior conversation', async () => {
   for (const profile of LOCAL_MODELS) {
-    const c = buildAnswerContext('New topic', rows.slice(2), result, profile, plan);
+    const c = await buildAnswerContext(
+      testTokenCount,
+      'New topic',
+      rows.slice(2),
+      result,
+      profile,
+      plan,
+    );
     assert.equal(c.historyTurns, 0);
     assert.equal(c.messages.length, 2);
     assert.deepEqual(
       c.recordReference.records.map((r) => r.gene),
       ['SYNTHETIC3', 'SYNTHETIC4', 'SYNTHETIC5'],
     );
-    assert.ok(c.inputBytes <= c.inputByteLimit);
+    assert.ok(c.inputTokens <= c.inputTokenLimit);
   }
 });
 
-test('a broad answer includes full-pool totals even when retrieved candidates are a subset', () => {
+test('a broad answer includes full-pool totals even when retrieved candidates are a subset', async () => {
   for (const profile of LOCAL_MODELS) {
-    const c = buildAnswerContext('Review', rows.slice(2), result, profile, {
+    const c = await buildAnswerContext(testTokenCount, 'Review', rows.slice(2), result, profile, {
       query: 'SYNTHETIC3',
     });
     assert.ok(c.messages.at(-1)!.content.includes(buildCatalogSummary(result.matches)));

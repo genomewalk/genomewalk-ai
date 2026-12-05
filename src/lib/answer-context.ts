@@ -1,4 +1,5 @@
 import type {
+  CountPromptTokens,
   MatchedRow,
   MatchResult,
   ModelProfile,
@@ -9,12 +10,13 @@ import { compactMatch } from './match-reference.ts';
 import { buildCatalogSummary } from './catalog-summary.ts';
 import { ANSWER_PROMPT } from '../prompts/answer.ts';
 import { recordLimit, EVIDENCE_ANSWER } from '../config/evidence-answer.ts';
-import { fitConversation } from './conversation-context.ts';
+import { fitConversation, ContextBudgetExceeded } from './conversation-context.ts';
 import type { ConversationTurn } from './conversation-context.ts';
 import { buildReferenceRecord, buildAnswerReference } from './evidence-answer.ts';
 import type { PublicationLabels } from '../vendor/genomewalk/catalogues/publication-format.ts';
 
-export function buildAnswerContext(
+export async function buildAnswerContext(
+  countPromptTokens: CountPromptTokens,
   question: string,
   rows: MatchedRow[],
   result: Pick<MatchResult, 'matches'>,
@@ -38,7 +40,7 @@ export function buildAnswerContext(
   const records: ReferenceRecord[] = [];
   const consideredRows: { citation: string; gene?: string; status: string }[] = [];
   const fit = (candidates: ReferenceRecord[], turns: ConversationTurn[]) =>
-    fitConversation(turns, profile, {
+    fitConversation(countPromptTokens, turns, profile, {
       system: ANSWER_PROMPT,
       question: [
         `Matched variant records:\n${JSON.stringify(buildAnswerReference({ records: candidates }).records)}`,
@@ -58,16 +60,17 @@ export function buildAnswerContext(
         `v${records.length + 1}`,
         publicationLabels,
       );
-      fit([...records, record], []);
+      await fit([...records, record], []);
       records.push(record);
-    } catch {
+    } catch (error) {
+      if (!(error instanceof ContextBudgetExceeded)) throw error;
       status = 'context_budget';
     }
     consideredRows.push({ citation: row.citation, gene: row.gene, status });
   }
 
   return {
-    ...fit(records, history),
+    ...(await fit(records, history)),
     recordReference: { records },
     included: records.length,
     omitted: rows.length - records.length,

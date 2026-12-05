@@ -1,16 +1,12 @@
 import { buildCatalogSummary } from '../src/lib/catalog-summary.ts';
 import type { ModelRequest, ModelChunk, MatchedRow, SearchPlan } from '../src/lib/types.ts';
-import { fakeEngine, fakeSearch } from './helpers/inference.ts';
+import { testTokenCount, fakeEngine, fakeSearch } from './helpers/inference.ts';
 import test from 'node:test';
 import { ANSWER_PROMPT } from '../src/prompts/answer.ts';
 import assert from 'node:assert/strict';
 import { LocalModelSession } from '../src/lib/local-model-session.ts';
 import { ChatSession } from '../src/lib/chat-session.ts';
 import { parseLocalQuery, buildLocalQueryContext } from '../src/lib/local-query.ts';
-import {
-  LOCAL_MIN_RESPONSE_TOKENS,
-  LOCAL_TEMPLATE_RESERVE_TOKENS,
-} from '../src/config/local-inference.ts';
 import { QUERY_SCHEMA } from '../src/config/query-schema.ts';
 import { buildAnswerContext } from '../src/lib/answer-context.ts';
 import { fitConversation } from '../src/lib/conversation-context.ts';
@@ -151,10 +147,11 @@ test('general questions and clarifications use the same search path, preserving 
   assert.ok(h.session.history.every((turn) => !Object.hasOwn(turn, 'records')));
 });
 
-test('an oversized previous answer is omitted with its question, never partially copied', () => {
+test('an oversized previous answer is omitted with its question, never partially copied', async () => {
   const profile = { ...LOCAL_MODELS[0]!, contextWindowTokens: 8000 };
   const previous = [{ question: 'Earlier topic', answer: 'x'.repeat(9000) }];
-  const c = buildAnswerContext(
+  const c = await buildAnswerContext(
+    testTokenCount,
     'Explain it',
     [],
     { matches: [] },
@@ -169,14 +166,20 @@ test('an oversized previous answer is omitted with its question, never partially
   assert.ok(!JSON.stringify(c.messages).includes('xxxx'));
 });
 
-test('the query grammar stays the same with or without fitted history', () => {
+test('the query grammar stays the same with or without fitted history', async () => {
   const profile = { ...LOCAL_MODELS[0]!, contextWindowTokens: 8000 };
   for (const previous of [
     [],
     [{ question: 'Old', answer: 'x'.repeat(9000) }],
     [{ question: 'Old', answer: 'Brief answer' }],
   ]) {
-    const c = buildLocalQueryContext('Tell me more', previous, profile, buildCatalogSummary(rows));
+    const c = await buildLocalQueryContext(
+      testTokenCount,
+      'Tell me more',
+      previous,
+      profile,
+      buildCatalogSummary(rows),
+    );
     assert.deepEqual(JSON.parse(c.generation.response_format!.schema!), QUERY_SCHEMA);
   }
 });
@@ -251,21 +254,30 @@ test('public and uploaded genome metadata do not change model requests for any q
   assert.deepEqual(uploadedSession.requests, publicSession.requests);
 });
 
-test('newest complete turns fit the budget; older turns are dropped whole with no summary or question rules', () => {
+test('newest complete turns fit the budget; older turns are dropped whole with no summary or question rules', async () => {
   const profile = { ...LOCAL_MODELS[0]!, contextWindowTokens: 6500 };
   const previous = [0, 1, 2].map((i) => ({
     question: 'question ' + i,
     answer: String(i).repeat(1600),
     records: [],
   }));
-  const c = buildLocalQueryContext(
+  const summary = buildCatalogSummary(rows);
+  const oneTurn = await buildLocalQueryContext(
+    testTokenCount,
+    'Latest question',
+    previous.slice(-1),
+    profile,
+    summary,
+  );
+  const c = await buildLocalQueryContext(
+    testTokenCount,
     'Latest question',
     previous,
     {
-      ...LOCAL_MODELS[0]!,
-      contextWindowTokens: 9000,
+      ...profile,
+      contextWindowTokens: oneTurn.inputTokens + oneTurn.responseTokenLimit,
     },
-    buildCatalogSummary(rows),
+    summary,
   );
   assert.equal(c.historyTurns, 1);
   assert.equal(c.omittedHistoryTurns, 2);
@@ -273,37 +285,52 @@ test('newest complete turns fit the budget; older turns are dropped whole with n
     { role: 'user', content: 'question 2' },
     { role: 'assistant', content: previous[2]!.answer },
   ]);
-  assert.ok(c.inputBytes <= c.inputByteLimit);
-  assert.equal(c.responseTokenLimit, 9000);
-  const big = fitConversation(previous, profile, {
+  assert.ok(c.inputTokens <= c.inputTokenLimit);
+  assert.equal(c.responseTokenLimit, 512);
+  const big = await fitConversation(testTokenCount, previous, profile, {
     system: 'Rules',
     question: 'Latest',
-    generation: { response_format: { type: 'json_object' as const, schema: 'S'.repeat(1500) } },
+    generation: {
+      max_tokens: 512,
+      response_format: { type: 'json_object' as const, schema: 'S'.repeat(15000) },
+    },
   });
-  assert.equal(big.historyTurns, 0, 'Schema size counts against the same budget');
-  assert.throws(
-    () => buildLocalQueryContext('x'.repeat(10000), [], profile, buildCatalogSummary(rows)),
+  assert.equal(big.historyTurns, 3, 'The output grammar is not part of the formatted prompt');
+  await assert.rejects(
+    () =>
+      buildLocalQueryContext(
+        testTokenCount,
+        'x'.repeat(10000),
+        [],
+        profile,
+        buildCatalogSummary(rows),
+      ),
     /context budget/,
   );
 });
 
-test('a complete turn fits at the exact UTF-8 byte limit and is omitted one byte below it', () => {
+test('a complete turn fits at the exact formatted token limit and is omitted one token below it', async () => {
   const turn = { question: 'Café?', answer: '🧬' };
-  const request = { system: 'Rules', question: 'Next', generation: {} };
-  const inputBytes = Buffer.byteLength(
-    request.system + request.question + turn.question + turn.answer,
-  );
-  const contextWindowTokens =
-    LOCAL_MIN_RESPONSE_TOKENS + 3 * LOCAL_TEMPLATE_RESERVE_TOKENS + inputBytes;
+  const request = { system: 'Rules', question: 'Next', generation: { max_tokens: 512 } };
+  const inputTokens = testTokenCount({
+    messages: [
+      { role: 'system', content: request.system },
+      { role: 'user', content: turn.question },
+      { role: 'assistant', content: turn.answer },
+      { role: 'user', content: request.question },
+    ],
+  });
+  const contextWindowTokens = request.generation.max_tokens + inputTokens;
   const profile = { ...LOCAL_MODELS[0]!, contextWindowTokens };
   const history = [{ question: 'Earlier', answer: 'Answer' }, turn];
-  const exact = fitConversation(history, profile, request);
-  assert.equal(exact.inputBytes, exact.inputByteLimit);
+  const exact = await fitConversation(testTokenCount, history, profile, request);
+  assert.equal(exact.inputTokens, exact.inputTokenLimit);
   assert.deepEqual(exact.messages.slice(1, -1), [
     { role: 'user', content: turn.question },
     { role: 'assistant', content: turn.answer },
   ]);
-  const smaller = fitConversation(
+  const smaller = await fitConversation(
+    testTokenCount,
     history,
     { ...profile, contextWindowTokens: contextWindowTokens - 1 },
     request,
@@ -345,19 +372,26 @@ test('a supplied topic triggers search regardless of question wording, with the 
   }
 });
 
-test('all model profiles use the same query prompt, grammar and native context cap', () => {
+test('all model profiles use the same query prompt, grammar and native context cap', async () => {
   const previous = [{ question: 'Question', answer: 'Answer', records: [] }];
-  const first = buildLocalQueryContext(
+  const first = await buildLocalQueryContext(
+    testTokenCount,
     'Follow up',
     previous,
     LOCAL_MODELS[0]!,
     buildCatalogSummary(rows),
   );
   for (const profile of LOCAL_MODELS) {
-    const c = buildLocalQueryContext('Follow up', previous, profile, buildCatalogSummary(rows));
+    const c = await buildLocalQueryContext(
+      testTokenCount,
+      'Follow up',
+      previous,
+      profile,
+      buildCatalogSummary(rows),
+    );
     assert.deepEqual(c.messages, first.messages);
     assert.deepEqual(c.generation, first.generation);
-    assert.equal(c.responseTokenLimit, profile.contextWindowTokens);
+    assert.equal(c.responseTokenLimit, 512);
   }
 });
 

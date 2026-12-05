@@ -1,8 +1,18 @@
-import type { ModelEngine, SearchClient, SearchOperations } from '../../src/lib/types.ts';
+import type {
+  ModelEngine,
+  ModelRequest,
+  SearchClient,
+  SearchOperations,
+} from '../../src/lib/types.ts';
+
+// A deterministic test tokenizer: one token per character, one per role and one reply header.
+export const testTokenCount = ({ messages }: Pick<ModelRequest, 'messages'>) =>
+  1 + messages.reduce((total, m) => total + 1 + [...m.content].length, 0);
 
 // Supply unused lifecycle methods once; individual tests override the behavior under test.
 export function fakeEngine(overrides: Partial<ModelEngine> = {}): ModelEngine {
   return {
+    countPromptTokens: testTokenCount,
     async *complete() {},
     async reset() {},
     async unload() {},

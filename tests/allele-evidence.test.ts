@@ -1,3 +1,4 @@
+import { testTokenCount } from './helpers/inference.ts';
 import type { MatchResult, SearchPlan } from '../src/lib/types.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -86,11 +87,19 @@ async function matched(lines: string) {
   return hydrateGenomewalkMatches(result, catalogue);
 }
 const plan: SearchPlan = { query: 'cancer-related variants' };
-test('answer receives complete conversation without genome-source metadata', () => {
+test('answer receives complete conversation without genome-source metadata', async () => {
   const previous = [{ question: 'Earlier question', answer: 'Earlier answer' }];
-  const c = buildAnswerContext('Explain it', [], { matches: [] }, LOCAL_MODELS[0]!, plan, {
-    history: previous,
-  });
+  const c = await buildAnswerContext(
+    testTokenCount,
+    'Explain it',
+    [],
+    { matches: [] },
+    LOCAL_MODELS[0]!,
+    plan,
+    {
+      history: previous,
+    },
+  );
   assert.deepEqual(c.messages.slice(1, -1), [
     { role: 'user', content: 'Earlier question' },
     { role: 'assistant', content: 'Earlier answer' },
@@ -99,14 +108,21 @@ test('answer receives complete conversation without genome-source metadata', () 
   assert.doesNotMatch(JSON.stringify(c.messages), /genomeSource/);
 });
 const contextFor = (result: MatchResult) =>
-  buildAnswerContext('Cancer-related variants?', result.matches, result, LOCAL_MODELS[0]!, plan);
+  buildAnswerContext(
+    testTokenCount,
+    'Cancer-related variants?',
+    result.matches,
+    result,
+    LOCAL_MODELS[0]!,
+    plan,
+  );
 
 test('same-position FH alleles stay distinct through matching, annotation hydration, context and rendered links; absent NOP10 stays absent', async () => {
   const result = await matched(vcf('chr1', 241500602, 'T', 'TGAGA', '0/1'));
   assert.equal(result.matches.length, 1);
   assert.equal(result.matches[0]!.variationid, '296866');
   assert.deepEqual(result.matches[0]!.call.alleles, ['T', 'TGAGA']);
-  const context = contextFor(result);
+  const context = await contextFor(result);
   const request = JSON.stringify(context.messages);
   assert.ok(!request.includes('TGAGAGA'));
   assert.ok(!request.includes('NOP10'));
@@ -133,7 +149,8 @@ test('answer requests preserve synthetic genotype facts without genome-source me
     [2, 1],
   );
   for (const profile of LOCAL_MODELS) {
-    const context = buildAnswerContext(
+    const context = await buildAnswerContext(
+      testTokenCount,
       'Cancer-related variants?',
       result.matches,
       result,

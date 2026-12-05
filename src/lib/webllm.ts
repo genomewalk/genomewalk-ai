@@ -1,5 +1,5 @@
 import type { EngineOptions, ModelEngine, ModelRequest } from './types.ts';
-import { CreateWebWorkerMLCEngine, hasModelInCache, prebuiltAppConfig } from '@mlc-ai/web-llm';
+import { WebWorkerMLCEngine, hasModelInCache, prebuiltAppConfig } from '@mlc-ai/web-llm';
 
 export type ModelFacts = Record<string, { memoryMB?: number; cached: boolean }>;
 export interface SupportedModel {
@@ -21,6 +21,16 @@ export async function modelFacts(modelIds: string[]) {
     facts[id] = { memoryMB: record?.vram_required_MB, cached };
   }
   return { facts, supported };
+}
+
+class LocalWorkerEngine extends WebWorkerMLCEngine {
+  countPromptTokens(request: ModelRequest) {
+    return this.getPromise<number>({
+      kind: 'customRequest',
+      uuid: crypto.randomUUID(),
+      content: { requestName: 'countPromptTokens', requestMessage: JSON.stringify(request) },
+    });
+  }
 }
 
 // Use the weights AND compiled WASM paired by the installed WebLLM release.
@@ -59,19 +69,16 @@ export async function createLocalEngine({
   };
 
   try {
-    const engine = await guard(
-      CreateWebWorkerMLCEngine(
-        worker,
-        profile.modelId,
-        {
-          initProgressCallback: onProgress,
-          appConfig: { ...prebuiltAppConfig, model_list: [model] },
-          logLevel: 'WARN',
-        },
-        { context_window_size: profile.contextWindowTokens },
-      ),
+    const engine = new LocalWorkerEngine(worker, {
+      initProgressCallback: onProgress,
+      appConfig: { ...prebuiltAppConfig, model_list: [model] },
+      logLevel: 'WARN',
+    });
+    await guard(
+      engine.reload(profile.modelId, { context_window_size: profile.contextWindowTokens }),
     );
     return {
+      countPromptTokens: (request) => guard(engine.countPromptTokens(request)),
       async *complete(request: ModelRequest) {
         const stream = await guard(engine.chat.completions.create(request));
         const iterator = stream[Symbol.asyncIterator]();

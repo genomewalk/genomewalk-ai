@@ -5,6 +5,7 @@ import type {
   ModelLease,
   CompletionOptions,
   ModelMessage,
+  ModelRequest,
 } from './types.ts';
 
 export interface LocalModelState {
@@ -173,6 +174,12 @@ export class LocalModelSession {
     this.reservation = null;
     this.update({ reserved: false });
   }
+
+  countPromptTokens = (request: ModelRequest) => {
+    if (!this.engine || this.state.phase !== 'ready' || request.model !== this.state.model?.modelId)
+      throw new Error('Wait for the local model to be ready.');
+    return this.engine.countPromptTokens(request);
+  };
 
   // Each inference pass receives explicit messages and resets its KV cache.
   async *completePrivate(

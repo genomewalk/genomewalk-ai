@@ -8,7 +8,6 @@ import {
   resolveCustomModel,
   saveCustomModels,
 } from '../src/lib/custom-models.ts';
-import { localContextBudget } from '../src/config/local-inference.ts';
 
 const id = 'Phi-4-mini-instruct-q4f16_1-MLC';
 const settings = (context: unknown) => async (url: RequestInfo | URL) => {
@@ -43,7 +42,6 @@ test('an added model uses the pinned catalog and a capped context that fits the 
     },
   );
   assert.ok(prebuiltAppConfig.model_list.some((record) => record.model_id === profile.modelId));
-  assert.ok(localContextBudget(profile).inputByteLimit > 0);
   saveCustomModels([profile]);
   assert.deepEqual(loadCustomModels(), [profile]);
   assert.equal(findModel(id), profile);

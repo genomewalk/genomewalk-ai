@@ -4,11 +4,6 @@ import assert from 'node:assert/strict';
 import { prebuiltAppConfig } from '@mlc-ai/web-llm';
 import { checkWebGPU, explainError } from '../src/lib/model.ts';
 import { LOCAL_MODELS, getModelProfile } from '../src/config/models/index.ts';
-import {
-  localContextBudget,
-  LOCAL_MIN_RESPONSE_TOKENS,
-  LOCAL_TEMPLATE_RESERVE_TOKENS,
-} from '../src/config/local-inference.ts';
 import { localModelRequest } from '../src/lib/local-model-request.ts';
 
 test('each profile uses the pinned WebLLM weights and compatible WASM with its configured context', () => {
@@ -34,12 +29,6 @@ test('each profile uses the pinned WebLLM weights and compatible WASM with its c
     assert.equal(record!.model, `https://huggingface.co/mlc-ai/${profile.modelId}`);
     assert.ok(record!.model_lib.endsWith(`/v0_2_87/base/${expected[profile.id]!.library}`));
     assert.equal(profile.contextWindowTokens, expected[profile.id]!.context);
-    const budget = localContextBudget(profile);
-    assert.equal(budget.responseTokenLimit, profile.contextWindowTokens);
-    assert.equal(
-      budget.inputByteLimit + LOCAL_MIN_RESPONSE_TOKENS + LOCAL_TEMPLATE_RESERVE_TOKENS,
-      profile.contextWindowTokens,
-    );
   }
   assert.throws(() => getModelProfile('https://untrusted.example/model'), /Unknown local model/);
 });
@@ -58,7 +47,6 @@ test('Qwen3.5 retains required runtime overrides and uses supported non-thinking
   assert.equal(request.presence_penalty, 1.5);
   assert.equal(request.repetition_penalty, 1);
   assert.deepEqual(request.extra_body, { enable_thinking: false });
-  assert.equal(localContextBudget(profile).inputByteLimit, 28416);
 });
 
 test('generation options are independent: Llama never inherits Qwen thinking or penalty settings', () => {
