@@ -1,158 +1,288 @@
+import type { ReactNode } from 'react';
 import type { ModelProfile } from '../lib/types.ts';
 import type { ModelFacts, SupportedModel } from '../lib/webllm.ts';
 import { useEffect, useRef, useState } from 'react';
 import { LOCAL_MODELS } from '../config/models/index.ts';
-import { loadCustomModels, resolveCustomModel, saveCustomModels } from '../lib/custom-models.ts';
+import {
+  loadCustomModels,
+  modelIdFromLink,
+  resolveCustomModel,
+  saveCustomModels,
+} from '../lib/custom-models.ts';
 import { Icon } from './Icons.tsx';
-import { ModelBadge, gigabytes, thousands } from './ModelBadge.tsx';
-import { ModelSearch } from './ModelSearch.tsx';
+import {
+  families,
+  gigabytes,
+  ModelBadge,
+  ModelChoice,
+  modelFamily,
+  thousands,
+  type ModelFamily,
+} from './ModelBadge.tsx';
 
-// Memory, cached state and the addable models, from the runtime's catalog. Loaded on
-// demand: the catalog is large and not needed until the picker opens.
-function useRuntimeCatalog(modelIds: string) {
-  const [facts, setFacts] = useState<ModelFacts>({});
-  const [supported, setSupported] = useState<SupportedModel[]>([]);
-  useEffect(() => {
-    let live = true;
-    void import('../lib/webllm.ts')
-      .then(({ modelFacts }) => modelFacts(modelIds.split(',')))
-      .then((next) => {
-        if (!live) return;
-        setFacts(next.facts);
-        setSupported(next.supported);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [modelIds]);
-  return { facts, supported };
+function CatalogChoice({
+  entry,
+  locked,
+  onChoose,
+}: {
+  entry: SupportedModel;
+  locked: boolean;
+  onChoose: () => void;
+}) {
+  const detail = [
+    entry.memoryMB && `~${gigabytes(entry.memoryMB)} memory`,
+    `${thousands(entry.context)} context`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <ModelChoice
+      id={entry.id}
+      name={entry.id.replace(/-q4f16_1-MLC$/, '')}
+      detail={detail}
+      action="Use"
+      locked={locked}
+      onUse={onChoose}
+    />
+  );
 }
 
-// The dialog for choosing the answer model: a search field to add one, then a table.
 export function ModelPicker({
   current,
   locked,
   onSelect,
   onClose,
+  renderProfile,
 }: {
   current: ModelProfile | null;
   locked: boolean;
   onSelect: (id: string) => void;
   onClose: () => void;
+  renderProfile: (model: ModelProfile, detail?: string) => ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const lastFamily = useRef<ModelFamily | undefined>(undefined);
+  const [family, setFamily] = useState<ModelFamily>();
   const [custom, setCustom] = useState(loadCustomModels);
-  // Models the user added come first, newest at the top.
-  const models = [...custom, ...LOCAL_MODELS];
-  const { facts, supported } = useRuntimeCatalog(models.map((model) => model.modelId).join());
+  const [catalog, setCatalog] = useState<{ facts: ModelFacts; supported: SupportedModel[] }>();
+  const [catalogError, setCatalogError] = useState('');
+  const [link, setLink] = useState('');
+  const [error, setError] = useState('');
+  const [adding, setAdding] = useState(false);
+  const mounted = useRef(false);
   useEffect(() => {
     const node = dialog.current!;
+    mounted.current = true;
     node.showModal();
-    return () => node.close();
+    return () => {
+      mounted.current = false;
+      node.close();
+    };
   }, []);
-  const update = (next: ModelProfile[]) => {
+  const profiles = [
+    ...LOCAL_MODELS.filter((model) => model.weightsFile),
+    ...custom,
+    ...LOCAL_MODELS.filter((model) => !model.weightsFile),
+  ];
+  const ids = profiles
+    .filter((model) => !model.weightsFile)
+    .map((model) => model.modelId)
+    .join(',');
+  useEffect(() => {
+    let live = true;
+    void import('../lib/webllm.ts')
+      .then(({ modelFacts }) => modelFacts(ids.split(',')))
+      .then((result) => {
+        if (live) {
+          setCatalog(result);
+          setCatalogError('');
+        }
+      })
+      .catch(() => {
+        if (live) setCatalogError('Could not open the WebLLM catalog. Close and reopen to retry.');
+      });
+    return () => {
+      live = false;
+    };
+  }, [ids]);
+  useEffect(() => {
+    if (family) back.current?.focus();
+    else if (lastFamily.current)
+      dialog.current
+        ?.querySelector<HTMLButtonElement>('[data-family="' + lastFamily.current.name + '"]')
+        ?.focus();
+  }, [family]);
+
+  const known = new Set(profiles.map((model) => model.modelId));
+  const available = (catalog?.supported ?? []).filter((entry) => !known.has(entry.id));
+  const inFamily = (id: string) => modelFamily(id) === family;
+  const save = (next: ModelProfile[]) => {
     saveCustomModels(next);
     setCustom(next);
   };
+  async function useEntry(id: string) {
+    if (adding || locked) return;
+    setAdding(true);
+    setError('');
+    try {
+      const modelId = modelIdFromLink(id);
+      const existing = profiles.find((item) => !item.weightsFile && item.modelId === modelId);
+      const model = existing ?? (await resolveCustomModel(modelId));
+      if (!mounted.current || !dialog.current?.open) return;
+      if (!existing) save([model, ...loadCustomModels()]);
+      onSelect(model.id);
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (mounted.current) setAdding(false);
+    }
+  }
   return (
     <dialog
       ref={dialog}
       className="model-picker"
       aria-labelledby="model-picker-title"
       onClose={(event) => {
-        // Development double-mounts effects: ignore the first mount's close once reopened.
         if (!event.currentTarget.open) onClose();
       }}
       onClick={(event) => {
         if (event.target === event.currentTarget) dialog.current?.close();
       }}
     >
-      <header>
-        <div>
-          <h2 id="model-picker-title">Choose a local model</h2>
-          <p>
-            Every model runs in this browser on your GPU. Larger models answer better but need more
-            memory and a longer first download.
+      <div className="library-sheet">
+        <header className="library-header">
+          <div>
+            {family && (
+              <button
+                ref={back}
+                className="library-back"
+                disabled={adding}
+                onClick={() => {
+                  setFamily(undefined);
+                  setError('');
+                }}
+              >
+                <Icon name="chevron" size={13} /> All families
+              </button>
+            )}
+            <h2 id="model-picker-title">{family?.name ?? 'Model families'}</h2>
+          </div>
+          <button
+            className="step-panel-close"
+            aria-label="Close model browser"
+            onClick={() => dialog.current?.close()}
+          >
+            <Icon name="close" />
+          </button>
+        </header>
+        {catalogError && <p role="alert">{catalogError}</p>}
+        {!catalog && !catalogError && <p role="status">Loading model catalog…</p>}
+        {family ? (
+          <fieldset className="family-list-field" disabled={adding}>
+            <ul className="family-models" aria-label={`${family.name} models`}>
+              {profiles
+                .filter((model) => inFamily(model.modelId))
+                .map((model) => {
+                  const fact = catalog?.facts[model.modelId];
+                  const detail = [
+                    model.weightsFile ? 'LiteRT-LM' : null,
+                    fact?.memoryMB && `~${gigabytes(fact.memoryMB)} memory`,
+                    `${thousands(model.contextWindowTokens)} context`,
+                    fact?.cached && 'Downloaded',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <li key={model.id}>
+                      {renderProfile(model, detail)}
+                      {model.custom && model.id !== current?.id && (
+                        <button
+                          className="forget-model"
+                          disabled={adding || locked}
+                          aria-label={`Remove saved ${model.label}`}
+                          onClick={() => save(custom.filter((item) => item.id !== model.id))}
+                        >
+                          <Icon name="trash" size={14} /> Remove saved model
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              {available
+                .filter((entry) => inFamily(entry.id))
+                .map((entry) => (
+                  <li key={entry.id}>
+                    <CatalogChoice
+                      entry={entry}
+                      locked={locked || adding}
+                      onChoose={() => void useEntry(entry.id)}
+                    />
+                  </li>
+                ))}
+            </ul>
+          </fieldset>
+        ) : (
+          <>
+            <div className="family-grid">
+              {families.map((group) => {
+                const count =
+                  profiles.filter((model) => modelFamily(model.modelId) === group).length +
+                  available.filter((entry) => modelFamily(entry.id) === group).length;
+                return (
+                  count > 0 && (
+                    <button
+                      key={group.name}
+                      className="family-tile"
+                      data-family={group.name}
+                      disabled={adding}
+                      onClick={() => {
+                        lastFamily.current = group;
+                        setError('');
+                        setFamily(group);
+                      }}
+                    >
+                      <ModelBadge family={group} />
+                      <span>
+                        <strong>{group.name}</strong>
+                        <small>
+                          {count} {count === 1 ? 'model' : 'models'}
+                        </small>
+                      </span>
+                      <Icon name="chevron" size={15} />
+                    </button>
+                  )
+                );
+              })}
+            </div>
+            <details className="model-link-entry">
+              <summary>Use a WebLLM model link</summary>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void useEntry(link.trim());
+                }}
+              >
+                <input
+                  type="text"
+                  aria-label="WebLLM model name or Hugging Face link"
+                  value={link}
+                  placeholder="Model name or Hugging Face link"
+                  onChange={(event) => setLink(event.target.value)}
+                />
+                <button className="model-use" disabled={locked || adding || !link.trim()}>
+                  Use
+                </button>
+              </form>
+            </details>
+          </>
+        )}
+        {adding && <p role="status">Checking model…</p>}
+        {error && (
+          <p className="model-picker-error" role="alert">
+            {error}
           </p>
-        </div>
-        <button
-          className="step-panel-close"
-          aria-label="Close"
-          onClick={() => dialog.current?.close()}
-        >
-          <Icon name="close" />
-        </button>
-      </header>
-      <ModelSearch
-        models={supported.filter((item) => !models.some((model) => model.modelId === item.id))}
-        total={supported.length}
-        onAdd={async (nameOrLink) => update([await resolveCustomModel(nameOrLink), ...custom])}
-      />
-      <div className="model-table" role="region" aria-label="Models" tabIndex={0}>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Model</th>
-              <th scope="col">Memory</th>
-              <th scope="col">Context</th>
-              <th scope="col">Files</th>
-              <th scope="col">
-                <span className="visually-hidden">Action</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {models.map((model) => {
-              const fact = facts[model.modelId];
-              const selected = model.id === current?.id;
-              return (
-                <tr key={model.id} aria-selected={selected}>
-                  <th scope="row">
-                    <ModelBadge model={model} />
-                    <span className="model-name">
-                      <strong>
-                        {model.label}
-                        {model.tag && <span className="model-tag">{model.tag}</span>}
-                      </strong>
-                      <small>{[model.maker, model.blurb].filter(Boolean).join(' · ')}</small>
-                    </span>
-                  </th>
-                  <td>{fact?.memoryMB ? `~${gigabytes(fact.memoryMB)}` : '—'}</td>
-                  <td>{thousands(model.contextWindowTokens)}</td>
-                  <td>{fact ? (fact.cached ? 'Downloaded' : 'Not yet') : '—'}</td>
-                  <td>
-                    {selected ? (
-                      <span className="model-tag">In use</span>
-                    ) : (
-                      <button
-                        className="model-use"
-                        disabled={locked}
-                        aria-label={`Use ${model.label}`}
-                        onClick={() => {
-                          onSelect(model.id);
-                          dialog.current?.close();
-                        }}
-                      >
-                        Use
-                      </button>
-                    )}
-                    {model.custom && !selected && (
-                      <button
-                        className="model-remove"
-                        aria-label={`Remove ${model.label}`}
-                        title="Remove from this list"
-                        onClick={() => update(custom.filter((item) => item.id !== model.id))}
-                      >
-                        <Icon name="trash" size={15} />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        )}
       </div>
     </dialog>
   );

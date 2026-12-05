@@ -7,6 +7,7 @@ import { EXAMPLE_GENOME } from '../src/config/example-genome.ts';
 const root = process.argv[2] || 'dist';
 const allowed = new Set([
   'index.html',
+  'hf-callback.html',
   'favicon.svg',
   '.nojekyll',
   'ref/release.json',

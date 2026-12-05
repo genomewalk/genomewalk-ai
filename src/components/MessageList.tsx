@@ -120,7 +120,8 @@ const ConversationMessage = memo(function ConversationMessage({
               : 'Stream ended'}{' '}
           · {message.usage.completion_tokens.toLocaleString()} output tokens /{' '}
           {outputBudget(message).toLocaleString()} available ·{' '}
-          {message.usage.prompt_tokens.toLocaleString()} input tokens. Counts from WebLLM.
+          {message.usage.prompt_tokens.toLocaleString()} input tokens. Counts from{' '}
+          {message.model?.weightsFile ? 'LiteRT-LM' : 'WebLLM'}.
         </p>
       )}
       {message.status === 'error' && (

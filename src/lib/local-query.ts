@@ -1,7 +1,7 @@
 import type { ModelProfile, SearchPlan, CountPromptTokens } from './types.ts';
 import type { ConversationTurn } from './conversation-context.ts';
 import { LOCAL_QUERY_PROMPT } from '../prompts/query.ts';
-import { QUERY_GENERATION } from '../config/search.ts';
+import { QUERY_GENERATION, QUERY_SAMPLING } from '../config/search.ts';
 import { fitConversation } from './conversation-context.ts';
 
 export function parseLocalQuery(text: string): SearchPlan {
@@ -21,6 +21,13 @@ export function buildLocalQueryContext(
   profile: ModelProfile,
   summary: string,
 ) {
+  // LiteRT needs a text request for the JSON that WebLLM enforces during decoding.
+  if (profile.weightsFile)
+    return fitConversation(countPromptTokens, previous, profile, {
+      system: `You are a search query planner. ${LOCAL_QUERY_PROMPT}\n\n${summary}`,
+      question: `Question: ${question}\nReturn the search plan immediately, without reasoning or Markdown. Use {"overview":true} or {"query":"subject"}. Search plan:`,
+      generation: QUERY_SAMPLING,
+    });
   return fitConversation(countPromptTokens, previous, profile, {
     system: `${summary}\n\n${LOCAL_QUERY_PROMPT}`,
     question,

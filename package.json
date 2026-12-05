@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2",
+    "@litert-lm/core": "0.20.1",
     "@mlc-ai/web-llm": "0.2.87",
     "@noble/hashes": "2.4.0",
     "fflate": "0.8.3",

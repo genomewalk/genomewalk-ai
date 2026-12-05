@@ -2,7 +2,7 @@ import { buildCatalogSummary } from '../src/lib/catalog-summary.ts';
 import type { Fetcher } from '../src/vendor/genomewalk/io/types.ts';
 import type { GenomeSource } from '../src/lib/types.ts';
 import type { GenomeConfig, MatchResult, SearchPlan, ModelRequest } from '../src/lib/types.ts';
-import { testTokenCount, fakeEngine, fakeSearch } from './helpers/inference.ts';
+import { fixtureTokenCount, testTokenCount, fakeEngine, fakeSearch } from './helpers/inference.ts';
 import { parseLocalQuery } from '../src/lib/local-query.ts';
 import { compactMatch } from '../src/lib/match-reference.ts';
 import test from 'node:test';
@@ -177,7 +177,7 @@ test('readable input preserves actual evidence and every source link without int
     assert.equal(field in compact, false);
   for (const profile of LOCAL_MODELS) {
     const context = await buildAnswerContext(
-      testTokenCount,
+      fixtureTokenCount,
       'Review hearing',
       [...rows].reverse(),
       result,
@@ -192,7 +192,7 @@ test('readable input preserves actual evidence and every source link without int
       context.messages[0]!.content,
       (
         await buildAnswerContext(
-          testTokenCount,
+          fixtureTokenCount,
           'Review hearing',
           rows,
           result,
@@ -429,7 +429,7 @@ test('local query parsing is schema validation, never heuristic repairs or keywo
 test('fresh search preserves supplied source facts without prior conversation', async () => {
   for (const profile of LOCAL_MODELS) {
     const c = await buildAnswerContext(
-      testTokenCount,
+      fixtureTokenCount,
       'New topic',
       rows.slice(2),
       result,
@@ -448,9 +448,16 @@ test('fresh search preserves supplied source facts without prior conversation', 
 
 test('a broad answer includes full-pool totals even when retrieved candidates are a subset', async () => {
   for (const profile of LOCAL_MODELS) {
-    const c = await buildAnswerContext(testTokenCount, 'Review', rows.slice(2), result, profile, {
-      query: 'SYNTHETIC3',
-    });
+    const c = await buildAnswerContext(
+      fixtureTokenCount,
+      'Review',
+      rows.slice(2),
+      result,
+      profile,
+      {
+        query: 'SYNTHETIC3',
+      },
+    );
     assert.ok(c.messages.at(-1)!.content.includes(buildCatalogSummary(result.matches)));
     assert.equal(c.messages.length, 2);
     assert.equal(c.historyTurns, 0);

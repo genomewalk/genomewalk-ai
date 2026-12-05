@@ -1,4 +1,4 @@
-import { testTokenCount } from './helpers/inference.ts';
+import { fixtureTokenCount, testTokenCount } from './helpers/inference.ts';
 import { buildCatalogSummary } from '../src/lib/catalog-summary.ts';
 import type { SearchPlan } from '../src/lib/types.ts';
 import test from 'node:test';
@@ -28,7 +28,7 @@ test('answer candidates preserve every source field and link without duplicate U
   const before = structuredClone(c.recordReference);
   const reference = buildAnswerReference(c.recordReference);
   assert.equal(
-    c.messages.at(-1)!.content,
+    c.messages.at(-1)!.content.split('\n\n### ')[0],
     `Matched variant records:\n${JSON.stringify(reference.records)}\n\n${buildCatalogSummary(rows)}\n\nSearch topic: ${plan.query}\n\nQuestion: ${fixture.question}`,
   );
   assert.match(
@@ -142,46 +142,50 @@ test('fresh answer inputs contain only the current candidates and preserve sourc
   assert.ok(sourceLinks(record).length);
 });
 
-test('answers share one prompt and use model defaults while query generation stays fixed', async () => {
+test('answers share one prompt and sampling policy while query generation stays fixed', async () => {
   const baseline = await context();
   const history = [{ question: 'Earlier question', answer: 'Earlier answer' }];
   for (const model of LOCAL_MODELS) {
-    const c = await buildAnswerContext(testTokenCount, fixture.question, rows, result, model, plan);
+    const c = await buildAnswerContext(
+      fixtureTokenCount,
+      fixture.question,
+      rows,
+      result,
+      model,
+      plan,
+    );
     assert.deepEqual(c.messages, baseline.messages);
     assert.deepEqual(c.generation, baseline.generation);
-    const overview = await buildAnswerContext(testTokenCount, 'Overview', rows, result, model, {
+    const overview = await buildAnswerContext(fixtureTokenCount, 'Overview', rows, result, model, {
       overview: true,
     });
     assert.equal(
-      overview.messages.at(-1)!.content,
+      overview.messages.at(-1)!.content.split('\n\n### ')[0],
       `Matched variant records:\n${JSON.stringify(buildAnswerReference(overview.recordReference).records)}\n\n${buildCatalogSummary(rows)}\n\nRecord order: catalog review priority.\n\nQuestion: Overview`,
     );
     for (const answerContext of [
       c,
       overview,
-      await buildAnswerContext(testTokenCount, 'Explain it', rows, result, model, plan, {
+      await buildAnswerContext(fixtureTokenCount, 'Explain it', rows, result, model, plan, {
         history,
       }),
-      await buildAnswerContext(testTokenCount, 'What is DNA?', rows, result, model, plan, {
+      await buildAnswerContext(fixtureTokenCount, 'What is DNA?', rows, result, model, plan, {
         history,
       }),
     ]) {
       assert.equal(answerContext.messages[0]!.content, ANSWER_PROMPT);
       const request = localModelRequest(model, answerContext.messages, answerContext.generation);
-      assert.equal(request.temperature, model.generation.temperature);
-      assert.equal(request.top_p, model.generation.top_p);
-      assert.equal(request.presence_penalty, model.generation.presence_penalty);
-      assert.equal(request.repetition_penalty, model.generation.repetition_penalty);
+      assert.equal(request.temperature, 0.7);
+      assert.equal(request.top_p, 0.8);
       assert.equal(Object.hasOwn(request, 'seed'), false);
       assert.equal(request.response_format, undefined);
-      assert.deepEqual(request.extra_body, model.extraBody);
       assert.equal(request.max_tokens, 2048);
       assert.equal(answerContext.responseTokenLimit, request.max_tokens);
       assert.ok(answerContext.inputTokens <= answerContext.inputTokenLimit);
     }
     for (const previous of [[], history]) {
       const route = await buildLocalQueryContext(
-        testTokenCount,
+        fixtureTokenCount,
         'Explain the records',
         previous,
         model,
@@ -195,7 +199,8 @@ test('answers share one prompt and use model defaults while query generation sta
       assert.equal(request.repetition_penalty, 1);
       assert.equal(request.max_tokens, 512);
       assert.deepEqual(request.extra_body, {});
-      assert.deepEqual(JSON.parse(request.response_format!.schema!), QUERY_SCHEMA);
+      if (model.weightsFile) assert.equal(request.response_format, undefined);
+      else assert.deepEqual(JSON.parse(request.response_format!.schema!), QUERY_SCHEMA);
     }
   }
 });
@@ -235,4 +240,42 @@ test('rsIDs and source URLs survive, while malformed or missing identifiers are 
   assert.ok(wire.includes('https://www.ncbi.nlm.nih.gov/snp/rs267607614'));
   assert.ok(!wire.includes('private=value'));
   assert.ok(!wire.includes('rs99999'));
+});
+
+test('copyable headings use each record’s own source URLs and yield space to conversation history', async () => {
+  const profile = LOCAL_MODELS[0]!;
+  const history = [{ question: 'Earlier question', answer: 'Earlier answer' }];
+  const candidates = [rows[0]!, rows[1]!];
+  const fit = (contextWindowTokens: number) =>
+    buildAnswerContext(
+      testTokenCount,
+      fixture.question,
+      candidates,
+      result,
+      { ...profile, contextWindowTokens },
+      plan,
+      { history },
+    );
+  const full = await fit(32768);
+  const latest = full.messages.at(-1)!.content;
+  const headings = latest.split('\n').filter((line) => line.startsWith('### '));
+  const records = buildAnswerReference(full.recordReference).records;
+  assert.deepEqual(
+    headings,
+    records.map(
+      (record) =>
+        '### ' +
+        [record.gene, ...record.variants, record.clinvar, record.gnomad]
+          .filter((s) => s !== null)
+          .map((s) => `[${s.name}](${s.link})`)
+          .join(' · '),
+    ),
+  );
+  const original = latest.split('\n\n### ')[0]!;
+  const tight = await fit(
+    full.inputTokens - (latest.length - original.length) + full.responseTokenLimit,
+  );
+  assert.deepEqual(tight.recordReference, full.recordReference);
+  assert.equal(tight.historyTurns, 1);
+  assert.equal(tight.messages.at(-1)!.content, original);
 });

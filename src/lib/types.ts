@@ -125,7 +125,15 @@ export interface TextProgressOptions {
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
 }
+export interface ModelWeights {
+  name: string;
+  repo: string;
+  revision: string;
+  bytes: number;
+  sha256: string;
+}
 export interface ModelProfile {
+  weightsFile?: ModelWeights;
   note?: string;
   // Shown in the model picker only.
   maker?: string;
@@ -139,8 +147,6 @@ export interface ModelProfile {
   shortLabel: string;
   nativeContextWindowTokens?: number;
   contextWindowTokens: number;
-  generation: Generation;
-  extraBody?: ChatCompletionRequestStreaming['extra_body'];
 }
 export type Generation = Partial<Omit<ChatCompletionRequestStreaming, 'messages' | 'stream'>>;
 export type ModelRequest = Omit<ChatCompletionRequestStreaming, 'messages'> & {
@@ -155,7 +161,10 @@ export interface ModelChunk {
     delta: { content?: string | null };
     finish_reason?: ChatCompletionChunk['choices'][number]['finish_reason'];
   }[];
-  usage?: ChatCompletionChunk['usage'];
+  usage?: Pick<
+    NonNullable<ChatCompletionChunk['usage']>,
+    'prompt_tokens' | 'completion_tokens' | 'total_tokens'
+  > & { extra?: NonNullable<ChatCompletionChunk['usage']>['extra'] };
 }
 export type CountPromptTokens = (request: ModelRequest) => number | Promise<number>;
 export interface ModelEngine {
@@ -167,6 +176,7 @@ export interface ModelEngine {
   dispose(): void;
 }
 export interface EngineOptions {
+  file?: File;
   profile: ModelProfile;
   onProgress(progress: { progress: number; text: string }): void;
   onFatal(error: Error): void;

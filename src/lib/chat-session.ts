@@ -486,7 +486,7 @@ export class ChatSession {
     );
     const { messages: queryMessages, generation, ...historyBudget } = planning;
     let queryRequest: ModelRequest | undefined;
-    const { raw, finishReason } = await readCompletion(
+    const { raw, finishReason, usage } = await readCompletion(
       this.local.completePrivate(queryMessages, {
         signal,
         lease,
@@ -497,19 +497,20 @@ export class ChatSession {
         },
       }),
     );
-    if (finishReason !== 'stop')
+    const data = { request: queryRequest, raw, finishReason, usage, ...historyBudget };
+    if (finishReason !== 'stop') {
+      this.step(id, 'query', { data });
+      if (finishReason === 'length')
+        throw new Error(
+          `${lease.model.shortLabel} reached a token limit while writing the search plan. Try another local model.`,
+        );
       throw new Error('Local search planning did not finish normally. Please try again.');
+    }
     const plan = parseLocalQuery(raw);
     this.step(id, 'query', {
       status: 'complete',
       summary: plan.query || 'Catalog overview',
-      data: {
-        request: queryRequest,
-        response: plan,
-        raw,
-        catalogSummary: summary,
-        ...historyBudget,
-      },
+      data: { ...data, response: plan, catalogSummary: summary },
     });
     return plan;
   }

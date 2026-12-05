@@ -127,12 +127,20 @@ export function RequestJourney({ message }: { message: ChatMessage }) {
           ]}
         />
       )}
-      {query?.raw && (
-        <>
-          <h3>Model output</h3>
-          <RawText>{query.raw}</RawText>
-        </>
-      )}
+      {query?.raw &&
+        (plan ? (
+          <>
+            <h3>Model output</h3>
+            <RawText>{query.raw}</RawText>
+          </>
+        ) : (
+          <Disclosure
+            title="Unfinished search plan"
+            note={query.usage && `${number(query.usage.completion_tokens)} output tokens`}
+          >
+            <RawText>{query.raw}</RawText>
+          </Disclosure>
+        ))}
       {query?.request && (
         <Disclosure title="Raw model input" note={`${query.request.messages.length} messages`}>
           <RawMessages messages={query.request.messages} />

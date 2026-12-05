@@ -25,6 +25,10 @@ Supported inputs:
 
 WebGPU and sufficient device memory are required for the answer models. Use localhost during development and HTTPS when deployed. Public model files download from Hugging Face and the WebLLM model library and can be cached by the browser.
 
+The chat screen offers four direct model choices, with **MedGemma 2 E4B** first, followed by Qwen3 4B, Qwen3.5 9B and Llama 3.1 8B. **Browse model families** opens the full picker. Choose a family and select a model to load it. The standard list includes builds that meet the app’s 8K context minimum and produced readable answers in a local browser check.
+
+For MedGemma, open **Model terms** to accept access on Hugging Face, then choose **Download** and authorize Genomewalk on Hugging Face. The 4.69 GB download is verified and saved in this browser. On later visits choose **Use**. Clearing site storage or switching browsers requires another download. **Open file…** also works with an existing `medgemma-2-e4b-it.litertlm` file. Both options run text chat on this device with an 8,192-token window.
+
 ## Build and preview
 
 ```sh

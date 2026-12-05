@@ -1,3 +1,4 @@
+import { medgemma2 } from './medgemma-2.ts';
 import { llama31 } from './llama-3.1-8b.ts';
 import { llama32_1b } from './llama-3.2-1b.ts';
 import { llama32_3b } from './llama-3.2-3b.ts';
@@ -7,7 +8,7 @@ import { deepseekR1Qwen } from './deepseek-r1-qwen-7b.ts';
 import { deepseekR1Llama } from './deepseek-r1-llama-8b.ts';
 
 // Built-in profiles. A user can add others from a Hugging Face link (src/lib/custom-models.ts).
-// Every modelId must exist in the pinned WebLLM release's prebuilt catalog.
+// WebLLM profiles use its pinned catalog. MedGemma loads a local LiteRT-LM file.
 // Listed from the least to the most memory needed.
 export const LOCAL_MODELS = Object.freeze([
   llama32_1b,
@@ -17,7 +18,10 @@ export const LOCAL_MODELS = Object.freeze([
   deepseekR1Llama,
   deepseekR1Qwen,
   qwen35,
+  medgemma2,
 ]);
+export const FEATURED_MODELS = Object.freeze([medgemma2, qwen3, qwen35, llama31]);
+
 const DEFAULT_MODEL_ID = llama31.id;
 export function getModelProfile(id = DEFAULT_MODEL_ID) {
   const profile = LOCAL_MODELS.find((model) => model.id === id);

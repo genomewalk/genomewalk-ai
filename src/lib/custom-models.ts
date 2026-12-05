@@ -1,13 +1,13 @@
 import type { ModelProfile } from './types.ts';
 import type { Fetcher } from '../vendor/genomewalk/io/types.ts';
 import { LOCAL_MODELS, getModelProfile } from '../config/models/index.ts';
+import { browserModelChecks, MIN_CONTEXT_TOKENS } from '../config/models/browser-checks.ts';
 
 // Models a user adds from a Hugging Face link. Only models the installed WebLLM
 // release can run are accepted, so weights and compiled code always come from its
 // catalog. The list is kept in this browser; nothing is sent to an app server.
 const STORAGE_KEY = 'genomewalk.custom-models';
 const MAX_CONTEXT_TOKENS = 32768; // Same browser window as the largest built-in profile.
-export const MIN_CONTEXT_TOKENS = 8192;
 
 export function modelIdFromLink(input: string) {
   let path = input.trim();
@@ -40,6 +40,10 @@ export async function resolveCustomModel(
   { fetchImpl }: { fetchImpl?: Fetcher } = {},
 ): Promise<ModelProfile> {
   const modelId = modelIdFromLink(input);
+  if (browserModelChecks[modelId] === 'failed')
+    throw new Error(
+      'This build failed repeated answer checks in Genomewalk. Choose another model.',
+    );
   if ([...LOCAL_MODELS, ...loadCustomModels()].some((model) => model.modelId === modelId))
     throw new Error('That model is already in your list.');
   // Loaded on demand: the runtime's catalog is large.
@@ -59,8 +63,6 @@ export async function resolveCustomModel(
     label,
     shortLabel: label,
     contextWindowTokens: Math.min(context, MAX_CONTEXT_TOKENS),
-    generation: {},
-    blurb: 'Added by you. Uses the model’s own default settings; not checked with this app.',
     custom: true,
   };
 }
@@ -69,10 +71,12 @@ export async function resolveCustomModel(
 let savedThisVisit: ModelProfile[] | null = null;
 
 export function loadCustomModels(): ModelProfile[] {
-  if (savedThisVisit) return savedThisVisit;
-  if (typeof document === 'undefined') return []; // Outside a browser page there is no saved list.
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
+    const saved: unknown =
+      savedThisVisit ??
+      (typeof document === 'undefined'
+        ? []
+        : JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]'));
     if (!Array.isArray(saved)) return [];
     return saved.filter(
       (model): model is ModelProfile =>
@@ -80,6 +84,8 @@ export function loadCustomModels(): ModelProfile[] {
         model.id === model.modelId &&
         typeof model.label === 'string' &&
         Number.isInteger(model.contextWindowTokens) &&
+        model.contextWindowTokens >= MIN_CONTEXT_TOKENS &&
+        browserModelChecks[model.modelId] !== 'failed' &&
         model.custom === true,
     );
   } catch {

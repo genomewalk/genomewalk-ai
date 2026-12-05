@@ -1,62 +1,136 @@
 import type { LocalModelState } from '../lib/local-model-session.ts';
+import type { ModelProfile } from '../lib/types.ts';
 import { useState } from 'react';
+import { FEATURED_MODELS } from '../config/models/index.ts';
+import { medgemma2 } from '../config/models/medgemma-2.ts';
 import { Icon } from './Icons.tsx';
-import { ModelBadge, thousands } from './ModelBadge.tsx';
+import { ModelChoice, thousands } from './ModelBadge.tsx';
+import { useModelFile } from './useModelFile.ts';
 import { ModelPicker } from './ModelPicker.tsx';
 
-// Sidebar control: shows the current answer model and opens the picker.
 export function ModelSelector({
   state,
   onSelect,
   disabled = false,
 }: {
   state: LocalModelState;
-  onSelect: (id: string) => void | Promise<boolean>;
+  onSelect: (id: string | null, file?: File) => void | Promise<boolean>;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const select = (id: string, file?: File) => {
+    setOpen(false);
+    void onSelect(id, file);
+  };
+  const weights = medgemma2.weightsFile!;
+  const file = useModelFile(weights, (chosen) => select(medgemma2.id, chosen));
   const locked =
     disabled ||
     state.busy ||
     state.reserved ||
+    Boolean(file.status) ||
     ['switching', 'checking', 'loading'].includes(state.phase);
-  const model = state.model;
-  return (
-    <div className="model-selector">
-      <span className="model-selector-label">Local model</span>
-      <button
-        className="model-current"
-        aria-haspopup="dialog"
-        aria-describedby="local-model-note"
-        onClick={() => setOpen(true)}
-      >
-        {model ? <ModelBadge model={model} /> : <Icon name="chip" size={22} />}
-        <span className="model-name">
-          <strong>{model?.label ?? 'Choose a model…'}</strong>
-          <small>
-            {model ? `${thousands(model.contextWindowTokens)} context · 4-bit` : 'None loaded yet'}
-          </small>
-        </span>
-        <Icon name="chevron" size={16} />
-      </button>
-      <p id="local-model-note">
-        {!model ? (
-          'Choose an answer model to download or load its cached files. It will not load automatically.'
-        ) : (
-          <>
-            Switching keeps this private conversation and adapts it to the selected model’s context.
-            One model is loaded at a time. {model.note}
-          </>
+  const current = state.model;
+  const shortcuts =
+    current && !FEATURED_MODELS.some((model) => model.id === current.id)
+      ? [...FEATURED_MODELS, current]
+      : FEATURED_MODELS;
+
+  function renderProfile(model: ModelProfile, info?: string) {
+    const selected = model.id === current?.id;
+    const isFile = Boolean(model.weightsFile);
+    const action = selected ? 'Selected' : isFile && !file.cached ? 'Download' : 'Use';
+    const detail =
+      info ??
+      [model.maker, `${thousands(model.contextWindowTokens)} context`].filter(Boolean).join(' · ');
+    return (
+      <div className="profile-choice">
+        <ModelChoice
+          id={model.modelId}
+          name={model.shortLabel}
+          detail={detail}
+          action={action}
+          selected={selected}
+          locked={locked || (isFile && !file.canDownload)}
+          onUse={isFile ? () => void file.start() : () => select(model.id)}
+        />
+        {isFile && (
+          <div className="file-options">
+            {file.status ? (
+              <>
+                <span role="status">{file.status}</span>
+                <button onClick={file.cancel}>Cancel</button>
+              </>
+            ) : (
+              <>
+                {file.cached ? (
+                  <span>Downloaded</span>
+                ) : (
+                  <a
+                    href={`https://huggingface.co/${weights.repo}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Model terms
+                  </a>
+                )}
+                <span>{(weights.bytes / 1e9).toFixed(2)} GB</span>
+                <label className="open-weights">
+                  Open file…
+                  <input
+                    type="file"
+                    accept=".litertlm"
+                    disabled={locked}
+                    aria-label={`Choose ${medgemma2.label} file`}
+                    onChange={(event) => {
+                      const chosen = event.currentTarget.files?.[0];
+                      event.currentTarget.value = '';
+                      if (chosen) select(medgemma2.id, chosen);
+                    }}
+                  />
+                </label>
+              </>
+            )}
+            {file.error && <small role="alert">{file.error}</small>}
+          </div>
         )}
-      </p>
+      </div>
+    );
+  }
+
+  return (
+    <section className="model-selector" aria-label="Local models">
+      <div className="model-selector-heading">
+        <h2 className="model-selector-label">Local models</h2>
+        {state.phase === 'ready' && (
+          <button
+            type="button"
+            className="text-button"
+            disabled={locked}
+            title="Free this tab’s model memory. Your chat and downloaded files stay available."
+            onClick={() => void onSelect(null)}
+          >
+            Unload model
+          </button>
+        )}
+      </div>
+      <ul className="model-shortcuts">
+        {shortcuts.map((model) => (
+          <li key={model.id}>{renderProfile(model)}</li>
+        ))}
+      </ul>
+      <button className="browse-models" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <Icon name="folder" size={16} /> Browse model families <Icon name="chevron" size={13} />
+      </button>
       {open && (
         <ModelPicker
-          current={model}
+          current={current}
           locked={locked}
-          onSelect={(id) => void onSelect(id)}
+          onSelect={select}
+          renderProfile={renderProfile}
           onClose={() => setOpen(false)}
         />
       )}
-    </div>
+    </section>
   );
 }

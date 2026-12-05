@@ -56,7 +56,7 @@ export function GenomeChat() {
         <ModelSelector
           state={local}
           disabled={state.activity === 'answering'}
-          onSelect={(id) => localModelSession.selectModel(id)}
+          onSelect={(id, file) => localModelSession.selectModel(id, file)}
         />
         <div className="sidebar-bottom">
           <div className="privacy-note">
@@ -86,7 +86,9 @@ export function GenomeChat() {
                 : ready
                   ? 'Ready'
                   : !local.model
-                    ? 'Choose a model'
+                    ? local.phase === 'switching'
+                      ? 'Unloading model…'
+                      : 'Choose a model'
                     : 'Preparing'}
             </span>
             <button className="clear-button" disabled={state.busy || !hasMessages} onClick={clear}>
@@ -164,7 +166,7 @@ export function GenomeChat() {
               </section>
             </div>
           )}
-          {local.phase !== 'ready' && (
+          {local.model && local.phase !== 'ready' && (
             <div className="conversation-status">
               <ModelStatus state={local} onRetry={() => localModelSession.initialize()} />
             </div>

@@ -10,5 +10,4 @@ export const llama31: ModelProfile = Object.freeze({
   maker: 'Meta',
   blurb: 'General-purpose model with a very large context window.',
   contextWindowTokens: 131072,
-  generation: Object.freeze({ temperature: 0.6, top_p: 0.9 }),
 });

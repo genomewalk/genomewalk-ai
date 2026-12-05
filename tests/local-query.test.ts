@@ -88,7 +88,7 @@ async function harness(
       documents: records.map((r) => r.gene ?? ''),
     });
   };
-  return { session, requests, operations, preparations: () => preparations };
+  return { session, local, requests, operations, preparations: () => preparations };
 }
 
 test('query grammar and parser support both an overview and a search subject', () => {
@@ -372,7 +372,7 @@ test('a supplied topic triggers search regardless of question wording, with the 
   }
 });
 
-test('all model profiles use the same query prompt, grammar and native context cap', async () => {
+test('WebLLM profiles use the same query prompt, grammar and native context cap', async () => {
   const previous = [{ question: 'Question', answer: 'Answer', records: [] }];
   const first = await buildLocalQueryContext(
     testTokenCount,
@@ -381,7 +381,7 @@ test('all model profiles use the same query prompt, grammar and native context c
     LOCAL_MODELS[0]!,
     buildCatalogSummary(rows),
   );
-  for (const profile of LOCAL_MODELS) {
+  for (const profile of LOCAL_MODELS.filter((model) => !model.weightsFile)) {
     const c = await buildLocalQueryContext(
       testTokenCount,
       'Follow up',
@@ -402,6 +402,30 @@ test('invalid plans fail visibly before semantic scoring or answering', async ()
   assert.equal(h.preparations(), 1);
   assert.deepEqual(h.operations, []);
   assert.equal(h.requests.length, 1);
+  assert.equal(h.session.history.length, 0);
+});
+
+test('a truncated plan is inspectable but never used for retrieval or shown as the answer', async () => {
+  const h = await harness([]);
+  const raw = '{"query":"a subject followed by an unfinished explanation';
+  const usage = { prompt_tokens: 100, completion_tokens: 512, total_tokens: 612 };
+  h.local.engine!.complete = async function* () {
+    yield { choices: [{ delta: { content: raw }, finish_reason: 'length' }] };
+    yield { choices: [], usage };
+  };
+  await h.session.send('Find matches on a topic');
+  const reply = h.session.state.messages.at(-1)!;
+  const step = reply.journey!.steps.find((s) => s.id === 'query')!;
+  assert.equal(step.status, 'error');
+  assert.equal(step.data?.raw, raw);
+  assert.deepEqual(step.data?.usage, usage);
+  assert.equal(step.data?.request?.messages.at(-1)?.content, 'Find matches on a topic');
+  assert.equal(step.data?.finishReason, 'length');
+  assert.equal(step.data?.response, undefined);
+  assert.match(h.session.state.error!.message, /token limit while writing the search plan/);
+  assert.deepEqual(h.operations, []);
+  assert.equal(reply.status, 'error');
+  assert.equal(reply.content, '');
   assert.equal(h.session.history.length, 0);
 });
 

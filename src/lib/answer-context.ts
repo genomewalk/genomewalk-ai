@@ -6,6 +6,7 @@ import type {
   ReferenceRecord,
   SearchPlan,
 } from './types.ts';
+import { localModelRequest } from './local-model-request.ts';
 import { compactMatch } from './match-reference.ts';
 import { buildCatalogSummary } from './catalog-summary.ts';
 import { ANSWER_PROMPT } from '../prompts/answer.ts';
@@ -69,8 +70,38 @@ export async function buildAnswerContext(
     consideredRows.push({ citation: row.citation, gene: row.gene, status });
   }
 
+  const context = await fit(records, history);
+  const headings = buildAnswerReference({ records }).records.flatMap((record) => {
+    const links = [record.gene, ...record.variants, record.clinvar, record.gnomad]
+      .filter((source) => source !== null)
+      .map(({ name, link }) => {
+        const label = name.replace(/[\\[\]*_`~]/g, (char) => '\\' + char);
+        const url = link.replace(/[\\()]/g, (char) => '\\' + char);
+        return `[${label}](${url})`;
+      });
+    return links.length ? [`### ${links.join(' · ')}`] : [];
+  });
+
+  // Supply copyable links only in spare space after fitting the original records and history.
+  if (headings.length) {
+    const latest = context.messages.at(-1)!;
+    const content = [
+      latest.content,
+      headings.join('\n'),
+      'Copy each relevant linked heading in full. Below it, use concise plain-text bullets without bracketed source labels.',
+    ].join('\n\n');
+    const messages = [...context.messages.slice(0, -1), { ...latest, content }];
+    const inputTokens = await countPromptTokens(
+      localModelRequest(profile, messages, context.generation),
+    );
+    if (inputTokens <= context.inputTokenLimit) {
+      context.messages = messages;
+      context.inputTokens = inputTokens;
+    }
+  }
+
   return {
-    ...(await fit(records, history)),
+    ...context,
     recordReference: { records },
     included: records.length,
     omitted: rows.length - records.length,

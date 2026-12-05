@@ -1,19 +1,23 @@
 import type { EngineOptions, ModelEngine, ModelRequest } from './types.ts';
 import { WebWorkerMLCEngine, hasModelInCache, prebuiltAppConfig } from '@mlc-ai/web-llm';
+import { browserModelChecks, MIN_CONTEXT_TOKENS } from '../config/models/browser-checks.ts';
 
 export type ModelFacts = Record<string, { memoryMB?: number; cached: boolean }>;
 export interface SupportedModel {
   id: string;
-  url: string;
+  context: number;
   memoryMB?: number;
 }
 
 // Picker details from the installed release: the chat models it can run (standard
 // 4-bit builds), plus memory need and cached state for the models already listed.
 export async function modelFacts(modelIds: string[]) {
-  const supported: SupportedModel[] = prebuiltAppConfig.model_list
-    .filter((entry) => !entry.model_type && entry.model_id.endsWith('-q4f16_1-MLC'))
-    .map((entry) => ({ id: entry.model_id, url: entry.model, memoryMB: entry.vram_required_MB }));
+  const supported: SupportedModel[] = prebuiltAppConfig.model_list.flatMap((entry) => {
+    const context = browserModelChecks[entry.model_id];
+    return typeof context === 'number' && context >= MIN_CONTEXT_TOKENS
+      ? [{ id: entry.model_id, context, memoryMB: entry.vram_required_MB }]
+      : [];
+  });
   const facts: ModelFacts = {};
   for (const id of modelIds) {
     const record = prebuiltAppConfig.model_list.find((entry) => entry.model_id === id);

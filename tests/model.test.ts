@@ -23,8 +23,9 @@ test('each profile uses the pinned WebLLM weights and compatible WASM with its c
       context: 131072,
     },
   };
-  assert.equal(LOCAL_MODELS.length, Object.keys(expected).length);
-  for (const profile of LOCAL_MODELS) {
+  const webModels = LOCAL_MODELS.filter((model) => !model.weightsFile);
+  assert.equal(webModels.length, Object.keys(expected).length);
+  for (const profile of webModels) {
     const record = prebuiltAppConfig.model_list.find((model) => model.model_id === profile.modelId);
     assert.equal(record!.model, `https://huggingface.co/mlc-ai/${profile.modelId}`);
     assert.ok(record!.model_lib.endsWith(`/v0_2_87/base/${expected[profile.id]!.library}`));
@@ -57,15 +58,15 @@ test('generation options are independent: Llama never inherits Qwen thinking or 
   for (const id of ['llama-3.1-8b', 'llama-3.2-1b', 'llama-3.2-3b']) {
     const llama = localModelRequest(getModelProfile(id), messages);
     assert.equal(llama.extra_body, undefined);
-    assert.equal(llama.presence_penalty, undefined);
-    assert.equal(llama.temperature, 0.6);
-    assert.equal(llama.top_p, 0.9);
+    assert.equal(llama.presence_penalty, 0);
+    assert.equal(llama.temperature, 0.7);
+    assert.equal(llama.top_p, 0.8);
     assert.equal(Object.hasOwn(llama, 'seed'), false);
     assert.equal(llama.max_tokens, 131072);
   }
 });
 
-test('DeepSeek profiles use their sampling defaults without unsupported Qwen thinking controls', () => {
+test('DeepSeek profiles use shared sampling without Qwen thinking controls', () => {
   for (const id of ['deepseek-r1-qwen-7b', 'deepseek-r1-llama-8b']) {
     const messages: ModelMessage[] = [
       { role: 'system', content: 'Shared instructions' },
@@ -73,12 +74,12 @@ test('DeepSeek profiles use their sampling defaults without unsupported Qwen thi
     ];
     const request = localModelRequest(getModelProfile(id), messages);
     assert.deepEqual(request.messages, messages);
-    assert.equal(request.temperature, 0.6);
-    assert.equal(request.top_p, 0.95);
+    assert.equal(request.temperature, 0.7);
+    assert.equal(request.top_p, 0.8);
     assert.equal(Object.hasOwn(request, 'seed'), false);
     assert.equal(request.max_tokens, 131072);
     assert.equal(request.extra_body, undefined);
-    assert.equal(request.presence_penalty, undefined);
+    assert.equal(request.presence_penalty, 0);
   }
 });
 

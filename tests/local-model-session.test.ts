@@ -182,10 +182,32 @@ test('switching awaits GPU unload and ignores callbacks from the old worker', as
   assert.equal(f.requests[1]!.max_tokens, 32768);
 });
 
+test('unloading waits for GPU cleanup and stays unloaded until another selection', async () => {
+  const released = deferred();
+  const f = fixture({ unload: () => released.promise });
+  await f.session.initialize();
+  const old = f.callbacks;
+  const unloading = f.session.selectModel(null);
+  assert.equal(f.session.state.phase, 'switching');
+  assert.equal(await f.session.selectModel('qwen3-4b'), false);
+  old.onFatal(new Error('Stale worker failure'));
+  released.resolve();
+  assert.equal(await unloading, true);
+  assert.equal(f.calls.dispose, 1);
+  assert.equal(f.session.engine, null);
+  assert.equal(f.session.state.phase, 'unselected');
+  assert.equal(f.session.state.model, null);
+  await f.session.initialize();
+  assert.equal(f.calls.create, 1);
+  assert.equal(await f.session.selectModel('llama-3.1-8b'), true);
+  assert.equal(f.calls.create, 2);
+});
+
 test('The workflow reserves one profile through matching and inference, preventing model changes', async () => {
   const f = fixture();
   await f.session.initialize();
   const lease = f.session.reserve();
+  assert.equal(await f.session.selectModel(null), false);
   assert.equal(await f.session.selectModel('qwen3-4b'), false);
   assert.equal(f.calls.reset, 0);
   assert.throws(() => f.session.reserve(), /Wait for/);
@@ -227,6 +249,7 @@ test('switching is blocked during generation and a failed switch can recover to 
   });
   await f.session.initialize();
   const pending = collect(f.session.completePrivate([{ role: 'user', content: 'Question' }]));
+  assert.equal(await f.session.selectModel(null), false);
   assert.equal(await f.session.selectModel('qwen3-4b'), false);
   gate.resolve();
   await pending;
@@ -281,7 +304,7 @@ test('Model-specific configuration does not leak when switching back from Qwen3.
   assert.equal(await f.session.selectModel('llama-3.1-8b'), true);
   await collect(f.session.completePrivate([{ role: 'user', content: 'New context' }]));
   assert.equal(f.requests.at(-1)!.extra_body, undefined);
-  assert.equal(f.requests.at(-1)!.repetition_penalty, undefined);
+  assert.equal(f.requests.at(-1)!.repetition_penalty, 1);
 });
 
 async function collect(iterator: AsyncIterable<ModelChunk>) {
@@ -336,7 +359,6 @@ test('inference streams unmodified chunks and resets KV state between explicit r
 test('fixed routing settings do not carry into subsequent answer requests', async () => {
   const f = fixture();
   await f.session.initialize();
-  const profile = f.session.state.model!;
   for (const generation of [QUERY_GENERATION, { max_tokens: 2048 }]) {
     await collect(
       f.session.completePrivate([{ role: 'user', content: 'Question' }], { generation }),
@@ -349,8 +371,8 @@ test('fixed routing settings do not carry into subsequent answer requests', asyn
   assert.equal(routing!.temperature, 0);
   assert.equal(routing!.top_p, 1);
   assert.equal(routing!.seed, 42);
-  assert.equal(answering!.temperature, profile.generation.temperature);
-  assert.equal(answering!.top_p, profile.generation.top_p);
+  assert.equal(answering!.temperature, 0.7);
+  assert.equal(answering!.top_p, 0.8);
   assert.equal(Object.hasOwn(answering!, 'seed'), false);
   assert.equal(f.calls.reset, 4);
   f.session.dispose();
@@ -449,4 +471,22 @@ test('private inference preserves a worker string failure when cleanup also fail
   assert.equal(session.state.phase, 'error');
   assert.equal(session.state.error!.detail, 'Original GPU allocation failure');
   assert.equal(session.state.busy, false);
+});
+
+test('MedGemma opens the chosen file, can reopen it, and never passes it to WebLLM', async () => {
+  const files: (File | undefined)[] = [];
+  const session = new LocalModelSession({
+    checkSupport: async () => 'WebGPU supported',
+    createEngine: async ({ file }) => {
+      files.push(file);
+      return fakeEngine();
+    },
+  });
+  const model = new File(['local test fixture'], 'medgemma-2-e4b-it.litertlm');
+  assert.equal(await session.selectModel('medgemma-2-e4b-it', model), true);
+  assert.equal(await session.selectModel(null), true);
+  assert.equal(await session.selectModel('medgemma-2-e4b-it', model), true);
+  assert.equal(await session.selectModel('qwen3-4b'), true);
+  assert.deepEqual(files, [model, model, undefined]);
+  session.dispose();
 });

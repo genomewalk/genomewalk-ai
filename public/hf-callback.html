@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Return to Genomewalk AI</title>
+    <link rel="icon" href="./favicon.svg" />
+  </head>
+  <body>
+    <p>Return to the Genomewalk AI tab to continue.</p>
+    <script>
+      const params = new URLSearchParams(location.search);
+      history.replaceState(null, '', location.pathname);
+      const state = params.get('state');
+      if (state) {
+        const channel = new BroadcastChannel('genomewalk-hf-' + state);
+        channel.postMessage({ state, code: params.get('code'), error: params.get('error') });
+        channel.close();
+        window.close();
+      }
+    </script>
+  </body>
+</html>

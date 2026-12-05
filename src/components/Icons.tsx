@@ -4,6 +4,8 @@ const paths = {
   plus: <path d="M12 5v14M5 12h14" />,
   arrow: <path d="M12 19V5m-6 6 6-6 6 6" />,
   chevron: <path d="m9 5 7 7-7 7" />,
+  download: <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />,
+  check: <path d="m4 12 5 5L20 6" />,
   folder: (
     <>
       <path d="M3 9V5a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2" />

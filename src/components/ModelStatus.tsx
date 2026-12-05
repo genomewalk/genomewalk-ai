@@ -2,20 +2,7 @@ import type { LocalModelState } from '../lib/local-model-session.ts';
 import { Icon } from './Icons.tsx';
 
 export function ModelStatus({ state, onRetry }: { state: LocalModelState; onRetry: () => void }) {
-  if (!state.model)
-    return (
-      <section className="model-status" aria-label="Model status">
-        <div className="status-heading">
-          <span className="status-icon">
-            <Icon name="chip" />
-          </span>
-          <div>
-            <h2>Choose a local model</h2>
-            <p>Your genome is ready. Choose a model to start chatting.</p>
-          </div>
-        </div>
-      </section>
-    );
+  if (!state.model) return null;
   const loading =
     state.phase === 'loading' ||
     state.phase === 'checking' ||
@@ -48,7 +35,9 @@ export function ModelStatus({ state, onRetry }: { state: LocalModelState; onRetr
             {state.progressText}
           </p>
           <p className="download-note">
-            The first load downloads this model’s files. Your browser caches them for next time.
+            {state.model.weightsFile
+              ? 'Reading the model file on this device.'
+              : 'The first load downloads this model’s files. Your browser caches them for next time.'}
           </p>
         </>
       )}

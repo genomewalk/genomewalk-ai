@@ -1,4 +1,6 @@
 import type { Generation, ModelProfile, ModelMessage, ModelRequest, ModelChunk } from './types.ts';
+import { answerGeneration } from '../config/evidence-answer.ts';
+
 // A fresh standard WebLLM request for both ordinary chat and private inference.
 // Model-specific options never carry over from the previously selected model.
 export function localModelRequest(
@@ -11,9 +13,8 @@ export function localModelRequest(
     messages,
     stream: true,
     stream_options: { include_usage: true },
-    ...profile.generation,
+    ...answerGeneration(profile),
     max_tokens: profile.contextWindowTokens,
-    ...(profile.extraBody ? { extra_body: { ...profile.extraBody } } : {}),
     ...generation,
   };
 }

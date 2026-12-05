@@ -32,6 +32,7 @@ export class LocalModelSession {
   createEngine: (options: EngineOptions) => Promise<ModelEngine>;
   listeners: Set<() => void>;
   engine: ModelEngine | null;
+  private modelFile?: File;
   epoch: number;
   reservation: ModelLease | null;
   state: LocalModelState;
@@ -40,7 +41,9 @@ export class LocalModelSession {
     this.createEngine =
       createEngine ??
       (async (callbacks) => {
-        const { createLocalEngine } = await import('./webllm.ts');
+        const { createLocalEngine } = callbacks.profile.weightsFile
+          ? await import('./litert-model.ts')
+          : await import('./webllm.ts');
         return createLocalEngine(callbacks);
       });
     this.listeners = new Set();
@@ -84,10 +87,13 @@ export class LocalModelSession {
       if (epoch !== this.epoch) return;
       this.update({
         phase: 'loading',
-        progressText: `Loading ${profile.label}. The first download may take several minutes…`,
+        progressText: this.modelFile
+          ? `Opening ${profile.label} from your device…`
+          : `Loading ${profile.label}. The first download may take several minutes…`,
       });
       const engine = await this.createEngine({
         profile,
+        file: this.modelFile,
         onProgress: ({ progress, text }) => {
           if (epoch !== this.epoch) return;
           this.update({
@@ -124,15 +130,17 @@ export class LocalModelSession {
     }
   }
 
-  async selectModel(modelId: string) {
-    const profile = findModel(modelId);
+  async selectModel(modelId: string | null, file?: File) {
+    const profile = modelId === null ? null : findModel(modelId);
+    const current = this.state.model;
     if (
       this.state.busy ||
       this.state.reserved ||
       ['switching', 'checking', 'loading'].includes(this.state.phase)
     )
       return false;
-    if (profile.id === this.state.model?.id) return false;
+    if (profile?.id === current?.id && !file) return false;
+    if (profile) this.modelFile = profile.weightsFile ? file : undefined;
     const epoch = ++this.epoch;
     const previous = this.engine;
     this.engine = null;
@@ -144,17 +152,25 @@ export class LocalModelSession {
       progressText: 'Releasing the previous model’s GPU memory…',
     });
     try {
-      // Await WebLLM's GPU cleanup before allocating the next model. Always
-      // dispose the old worker, including when unload fails on a lost device.
+      // Finish GPU cleanup before another model can load, even after a device error.
       if (previous) await previous.unload();
     } catch (error) {
       if (epoch !== this.epoch) return false;
-      this.update({ phase: 'error', error: explainError(error, profile) });
+      this.update({
+        model: profile ?? current,
+        phase: 'error',
+        error: explainError(error, profile ?? current ?? undefined),
+      });
       return false;
     } finally {
       previous?.dispose();
     }
     if (epoch !== this.epoch) return false;
+    if (!profile) {
+      this.modelFile = undefined;
+      this.update({ phase: 'unselected', progressText: 'Choose a local model to begin.' });
+      return true;
+    }
     this.update({ phase: 'idle' });
     await this.initialize();
     return this.state.phase === 'ready';

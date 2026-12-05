@@ -9,6 +9,10 @@ import type {
 export const testTokenCount = ({ messages }: Pick<ModelRequest, 'messages'>) =>
   1 + messages.reduce((total, m) => total + 1 + [...m.content].length, 0);
 
+// For payload comparisons, keep the complete fixture inside even the smallest model window.
+export const fixtureTokenCount = (request: Pick<ModelRequest, 'messages'>) =>
+  Math.ceil(testTokenCount(request) / 4);
+
 // Supply unused lifecycle methods once; individual tests override the behavior under test.
 export function fakeEngine(overrides: Partial<ModelEngine> = {}): ModelEngine {
   return {
