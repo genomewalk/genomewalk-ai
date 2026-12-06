@@ -473,7 +473,7 @@ test('private inference preserves a worker string failure when cleanup also fail
   assert.equal(session.state.busy, false);
 });
 
-test('MedGemma opens the chosen file, can reopen it, and never passes it to WebLLM', async () => {
+test('LiteRT switches between distinct weights, reopens a model and clears the file for WebLLM', async () => {
   const files: (File | undefined)[] = [];
   const session = new LocalModelSession({
     checkSupport: async () => 'WebGPU supported',
@@ -482,12 +482,16 @@ test('MedGemma opens the chosen file, can reopen it, and never passes it to WebL
       return fakeEngine();
     },
   });
-  const model = new File(['local test fixture'], 'medgemma-2-e4b-it.litertlm');
-  assert.equal(await session.selectModel('medgemma-2-e4b-it', model), true);
+  const med = getModelProfile('medgemma-2-e4b-it');
+  const gemma = getModelProfile('gemma-4-e4b-it');
+  const medFile = new File(['medical fixture'], med.weightsFile!.name);
+  const gemmaFile = new File(['general fixture'], gemma.weightsFile!.name);
+  assert.equal(await session.selectModel(med.id, medFile), true);
+  assert.equal(await session.selectModel(gemma.id, gemmaFile), true);
   assert.equal(await session.selectModel(null), true);
-  assert.equal(await session.selectModel('medgemma-2-e4b-it', model), true);
+  assert.equal(await session.selectModel(med.id, medFile), true);
   assert.equal(await session.selectModel('qwen3-4b'), true);
-  assert.deepEqual(files, [model, model, undefined]);
+  assert.deepEqual(files, [medFile, gemmaFile, medFile, undefined]);
   session.dispose();
 });
 

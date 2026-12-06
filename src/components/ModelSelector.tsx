@@ -2,10 +2,9 @@ import type { LocalModelState } from '../lib/local-model-session.ts';
 import type { ModelProfile, ModelSettings } from '../lib/types.ts';
 import { useState } from 'react';
 import { FEATURED_MODELS } from '../config/models/index.ts';
-import { medgemma2 } from '../config/models/medgemma-2.ts';
 import { Icon } from './Icons.tsx';
 import { ModelChoice, thousands } from './ModelBadge.tsx';
-import { useModelFile } from './useModelFile.ts';
+import { useModelFiles } from './useModelFiles.ts';
 import { ModelSettingsDialog } from './ModelSettingsDialog.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 
@@ -26,13 +25,12 @@ export function ModelSelector({
     setOpen(false);
     void onSelect(id, file);
   };
-  const weights = medgemma2.weightsFile!;
-  const file = useModelFile(weights, (chosen) => select(medgemma2.id, chosen));
+  const { files, transfer, start, cancel } = useModelFiles(select);
   const locked =
     disabled ||
     state.busy ||
     state.reserved ||
-    Boolean(file.status) ||
+    Boolean(transfer) ||
     ['switching', 'checking', 'loading'].includes(state.phase);
   const current = state.model;
   const shortcuts =
@@ -42,8 +40,10 @@ export function ModelSelector({
 
   function renderProfile(model: ModelProfile, info?: string) {
     const selected = model.id === current?.id;
-    const isFile = Boolean(model.weightsFile);
-    const action = selected ? 'Selected' : isFile && !file.cached ? 'Download' : 'Use';
+    const weights = model.weightsFile;
+    const file = files[model.id];
+    const status = transfer?.id === model.id ? transfer.status : undefined;
+    const action = selected ? 'Selected' : weights && !file?.saved ? 'Download' : 'Use';
     const detail =
       info ??
       [model.maker, `${thousands(model.contextWindowTokens)} context`].filter(Boolean).join(' · ');
@@ -55,19 +55,19 @@ export function ModelSelector({
           detail={detail}
           action={action}
           selected={selected}
-          locked={locked || (isFile && !file.canDownload)}
-          onUse={isFile ? () => void file.start() : () => select(model.id)}
+          locked={locked || Boolean(weights && !file?.canDownload)}
+          onUse={weights ? () => void start(model.id) : () => select(model.id)}
         />
-        {isFile && (
+        {weights && (
           <div className="file-options">
-            {file.status ? (
+            {status ? (
               <>
-                <span role="status">{file.status}</span>
-                <button onClick={file.cancel}>Cancel</button>
+                <span role="status">{status}</span>
+                <button onClick={cancel}>Cancel</button>
               </>
             ) : (
               <>
-                {file.cached ? (
+                {file?.saved ? (
                   <span>Downloaded</span>
                 ) : (
                   <a
@@ -75,7 +75,7 @@ export function ModelSelector({
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Model terms
+                    {weights.gated ? 'Model terms' : 'Model card'}
                   </a>
                 )}
                 <span>{(weights.bytes / 1e9).toFixed(2)} GB</span>
@@ -85,17 +85,17 @@ export function ModelSelector({
                     type="file"
                     accept=".litertlm"
                     disabled={locked}
-                    aria-label={`Choose ${medgemma2.label} file`}
+                    aria-label={`Choose ${model.label} file`}
                     onChange={(event) => {
                       const chosen = event.currentTarget.files?.[0];
                       event.currentTarget.value = '';
-                      if (chosen) select(medgemma2.id, chosen);
+                      if (chosen) select(model.id, chosen);
                     }}
                   />
                 </label>
               </>
             )}
-            {file.error && <small role="alert">{file.error}</small>}
+            {file?.error && <small role="alert">{file.error}</small>}
           </div>
         )}
       </div>

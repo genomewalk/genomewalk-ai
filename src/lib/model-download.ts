@@ -50,7 +50,7 @@ export function verifyModelStream(
 
 export async function downloadModel(
   weights: ModelWeights,
-  token: string,
+  token: string | undefined,
   signal: AbortSignal,
   progress: (percent: number) => void,
 ): Promise<File> {
@@ -65,14 +65,14 @@ export async function downloadModel(
     const response = await fetch(
       `https://huggingface.co/${weights.repo}/resolve/${weights.revision}/${weights.name}`,
       {
-        headers: { Authorization: 'Bearer ' + token },
+        headers: token ? { Authorization: 'Bearer ' + token } : undefined,
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
         cache: 'no-store',
         signal,
       },
     );
-    if (response.status === 401 || response.status === 403)
+    if (weights.gated && (response.status === 401 || response.status === 403))
       throw new Error(
         'Open Model terms, sign in and accept access on Hugging Face, then retry the download.',
       );

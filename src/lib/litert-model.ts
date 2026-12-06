@@ -14,12 +14,12 @@ export async function createLocalEngine({
 }: EngineOptions): Promise<ModelEngine> {
   if (!file || file.name !== profile.weightsFile?.name)
     throw new Error(
-      `Choose ${profile.weightsFile?.name} from the MedGemma row in the model picker.`,
+      `Choose ${profile.weightsFile?.name} from the ${profile.label} row in the model picker.`,
     );
   onProgress({ progress: 0, text: 'Opening the local LiteRT-LM runtime…' });
   const assets = import.meta.env.DEV ? 'node_modules/@litert-lm/core/wasm/' : 'assets/';
   await getOrLoadGlobalLiteRtLm(new URL(import.meta.env.BASE_URL + assets, location.origin).href);
-  onProgress({ progress: 0.2, text: 'Loading MedGemma from the selected model file…' });
+  onProgress({ progress: 0.2, text: `Loading ${profile.label} from the selected model file…` });
   const engine = await Engine.create({
     model: file,
     benchmarkEnabled: true,

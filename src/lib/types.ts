@@ -126,6 +126,7 @@ export interface TextProgressOptions {
   onProgress?: (message: string) => void;
 }
 export interface ModelWeights {
+  gated: boolean;
   name: string;
   repo: string;
   revision: string;

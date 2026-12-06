@@ -9,6 +9,7 @@ export const medgemma2: ModelProfile = Object.freeze({
   tag: 'Experimental',
   blurb: 'One-time download from Hugging Face.',
   weightsFile: {
+    gated: true,
     name: 'medgemma-2-e4b-it.litertlm',
     repo: 'litert-community/medgemma-2-e4b-it-litert-lm',
     revision: '077ef7b1dcf9f25bc846966d45fbe7f9264a3ddc',
