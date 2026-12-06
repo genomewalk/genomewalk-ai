@@ -1,22 +1,26 @@
 import type { LocalModelState } from '../lib/local-model-session.ts';
-import type { ModelProfile } from '../lib/types.ts';
+import type { ModelProfile, ModelSettings } from '../lib/types.ts';
 import { useState } from 'react';
 import { FEATURED_MODELS } from '../config/models/index.ts';
 import { medgemma2 } from '../config/models/medgemma-2.ts';
 import { Icon } from './Icons.tsx';
 import { ModelChoice, thousands } from './ModelBadge.tsx';
 import { useModelFile } from './useModelFile.ts';
+import { ModelSettingsDialog } from './ModelSettingsDialog.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 
 export function ModelSelector({
   state,
   onSelect,
+  onApplySettings,
   disabled = false,
 }: {
   state: LocalModelState;
+  onApplySettings: (settings: ModelSettings) => boolean;
   onSelect: (id: string | null, file?: File) => void | Promise<boolean>;
   disabled?: boolean;
 }) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const select = (id: string, file?: File) => {
     setOpen(false);
@@ -122,6 +126,25 @@ export function ModelSelector({
       <button className="browse-models" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <Icon name="folder" size={16} /> Browse model families <Icon name="chevron" size={13} />
       </button>
+      <button
+        type="button"
+        className="browse-models"
+        aria-haspopup="dialog"
+        disabled={!current || state.phase !== 'ready'}
+        onClick={() => setSettingsOpen(true)}
+      >
+        <Icon name="settings" size={16} /> Model settings <Icon name="chevron" size={13} />
+      </button>
+      {settingsOpen && current && state.phase === 'ready' && (
+        <ModelSettingsDialog
+          key={current.id}
+          model={current}
+          settings={state.settings}
+          locked={locked}
+          onApply={onApplySettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       {open && (
         <ModelPicker
           current={current}

@@ -3,6 +3,7 @@ import type {
   ModelEngine,
   EngineOptions,
   ModelLease,
+  ModelSettings,
   CompletionOptions,
   ModelMessage,
   ModelRequest,
@@ -11,6 +12,7 @@ import type {
 export interface LocalModelState {
   model: ModelProfile | null;
   reserved: boolean;
+  settings: ModelSettings;
   phase: 'unselected' | 'idle' | 'checking' | 'loading' | 'ready' | 'switching' | 'error';
   progress: number;
   progressText: string;
@@ -53,6 +55,7 @@ export class LocalModelSession {
     this.state = {
       model: modelId === null ? null : findModel(modelId),
       reserved: false,
+      settings: {},
       phase: modelId === null ? 'unselected' : 'idle',
       progress: 0,
       progressText: 'Choose a local model to begin.',
@@ -70,6 +73,11 @@ export class LocalModelSession {
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((listener) => listener());
   }
+  applySettings(settings: ModelSettings) {
+    if (this.state.phase !== 'ready' || this.state.busy || this.state.reserved) return false;
+    this.update({ settings: structuredClone(settings) });
+    return true;
+  }
   async initialize() {
     if (
       !this.state.model ||
@@ -81,7 +89,7 @@ export class LocalModelSession {
     const profile = this.state.model;
     this.engine?.dispose();
     this.engine = null;
-    this.update({ phase: 'checking', progress: 0, error: null, busy: false });
+    this.update({ settings: {}, phase: 'checking', progress: 0, error: null, busy: false });
     try {
       await this.checkSupport();
       if (epoch !== this.epoch) return;
@@ -146,6 +154,7 @@ export class LocalModelSession {
     this.engine = null;
     this.update({
       model: profile,
+      settings: {},
       phase: 'switching',
       progress: 0,
       error: null,
@@ -180,7 +189,11 @@ export class LocalModelSession {
   reserve() {
     if (this.state.phase !== 'ready' || this.state.busy || this.reservation || !this.state.model)
       throw new Error('Wait for the local model to be ready.');
-    const lease = Object.freeze({ model: this.state.model, epoch: this.epoch });
+    const lease = Object.freeze({
+      model: this.state.model,
+      settings: this.state.settings,
+      epoch: this.epoch,
+    });
     this.reservation = lease;
     this.update({ reserved: true });
     return lease;

@@ -161,30 +161,26 @@ function StepPanel({ steps, selected, onSelect, onClose, question, heading }: Pa
       )}
       <div className="step-panel-shell">
         <header className="step-panel-header">
-          <div className="step-panel-heading">
-            {heading ? (
-              <div className="step-panel-heading-meta">
-                <p className="eyebrow">{heading.eyebrow}</p>
-                <p className="step-panel-current" id={stepLabelId}>
-                  Step {selected + 1} of {steps.length} · {step.label}
-                </p>
-              </div>
-            ) : (
-              <p className="eyebrow">
-                ON THIS DEVICE · STEP {selected + 1} OF {steps.length}
+          <div className="step-panel-heading-meta">
+            <p className="eyebrow">
+              {heading?.eyebrow ?? `ON THIS DEVICE · STEP ${selected + 1} OF ${steps.length}`}
+            </p>
+            {heading && (
+              <p className="step-panel-current" id={stepLabelId}>
+                Step {selected + 1} of {steps.length} · {step.label}
               </p>
             )}
-            <h2 id={titleId}>{heading?.title ?? step.title ?? step.label}</h2>
-            {heading?.subtitle && <p className="step-panel-subtitle">{heading.subtitle}</p>}
+            <button
+              className="step-panel-close"
+              autoFocus
+              aria-label="Close step details"
+              onClick={() => dialog.current?.close()}
+            >
+              <Icon name="close" />
+            </button>
           </div>
-          <button
-            className="step-panel-close"
-            autoFocus
-            aria-label="Close step details"
-            onClick={() => dialog.current?.close()}
-          >
-            <Icon name="close" />
-          </button>
+          <h2 id={titleId}>{heading?.title ?? step.title ?? step.label}</h2>
+          {heading?.subtitle && <p className="step-panel-subtitle">{heading.subtitle}</p>}
         </header>
         <nav className="step-tabs" aria-label="Steps">
           {steps.map((item, index) => (

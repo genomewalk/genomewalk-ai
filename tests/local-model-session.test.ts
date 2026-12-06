@@ -228,7 +228,7 @@ test('The workflow reserves one profile through matching and inference, preventi
   assert.equal(captured!.extra_body, undefined);
   assert.equal(f.session.state.reserved, true);
   assert.equal(f.session.state.busy, false);
-  f.session.release({ epoch: -1, model: lease.model });
+  f.session.release({ ...lease, epoch: -1 });
   assert.equal(f.session.state.reserved, true);
   f.session.release(lease);
   assert.equal(f.session.state.reserved, false);
@@ -488,5 +488,24 @@ test('MedGemma opens the chosen file, can reopen it, and never passes it to WebL
   assert.equal(await session.selectModel('medgemma-2-e4b-it', model), true);
   assert.equal(await session.selectModel('qwen3-4b'), true);
   assert.deepEqual(files, [model, model, undefined]);
+  session.dispose();
+});
+
+test('settings belong to one load, remain fixed during a turn, and reset on switch or reload', async () => {
+  const { session } = fixture();
+  const edits = { planner: { seed: 7 }, answer: { temperature: 0.2 } };
+  assert.equal(session.applySettings(edits), false);
+  await session.initialize();
+  assert.ok(session.applySettings(edits));
+  const lease = session.reserve();
+  assert.deepEqual(lease.settings, edits);
+  assert.equal(session.applySettings({}), false);
+  session.release(lease);
+  await session.selectModel('qwen3-4b');
+  assert.deepEqual(session.state.settings, {});
+  assert.ok(session.applySettings(edits));
+  await session.selectModel(null);
+  await session.selectModel('qwen3-4b');
+  assert.deepEqual(session.reserve().settings, {});
   session.dispose();
 });

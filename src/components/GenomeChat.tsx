@@ -56,6 +56,7 @@ export function GenomeChat() {
         <ModelSelector
           state={local}
           disabled={state.activity === 'answering'}
+          onApplySettings={(edits) => localModelSession.applySettings(edits)}
           onSelect={(id, file) => localModelSession.selectModel(id, file)}
         />
         <div className="sidebar-bottom">

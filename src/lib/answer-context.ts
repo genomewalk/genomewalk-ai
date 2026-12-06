@@ -5,6 +5,7 @@ import type {
   ModelProfile,
   ReferenceRecord,
   SearchPlan,
+  SamplingEdits,
 } from './types.ts';
 import { localModelRequest } from './local-model-request.ts';
 import { compactMatch } from './match-reference.ts';
@@ -24,11 +25,13 @@ export async function buildAnswerContext(
   profile: ModelProfile,
   plan: SearchPlan,
   {
+    settings,
     maxNewRecords = recordLimit(plan),
     publicationLabels,
     history = [],
     summary = buildCatalogSummary(result.matches),
   }: {
+    settings?: SamplingEdits;
     maxNewRecords?: number;
     publicationLabels?: PublicationLabels;
     history?: ConversationTurn[];
@@ -49,7 +52,7 @@ export async function buildAnswerContext(
         plan.query ? `Search topic: ${plan.query}` : 'Record order: catalog review priority.',
         `Question: ${question}`,
       ].join('\n\n'),
-      generation: { max_tokens: EVIDENCE_ANSWER.maxTokens },
+      generation: { max_tokens: EVIDENCE_ANSWER.maxTokens, ...settings },
     });
 
   // Give complete records priority over conversation history.

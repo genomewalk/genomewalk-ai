@@ -37,7 +37,7 @@ export async function createLocalEngine({
     return engine.createConversation({
       preface: {
         messages: request.messages.slice(0, -1).map((message) => ({ ...message })),
-        extra_context: { enable_thinking: false },
+        extra_context: { enable_thinking: request.extra_body?.enable_thinking ?? false },
       },
       filterChannelContentFromKvCache: false,
       sessionConfig: {
@@ -59,7 +59,7 @@ export async function createLocalEngine({
   };
   return {
     async countPromptTokens(request) {
-      const key = JSON.stringify(request.messages);
+      const key = JSON.stringify([request.messages, request.extra_body?.enable_thinking ?? false]);
       if (key === lastCount?.key) return lastCount.tokens;
       // LiteRT exposes token counts on an evaluated conversation. Measure one decode
       // step in a disposable conversation with the same template used for generation.

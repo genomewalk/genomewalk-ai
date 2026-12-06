@@ -1,5 +1,6 @@
 import type { SVGProps } from 'react';
 const paths = {
+  settings: <path d="M3 7h18M3 17h18M8 4v6m8 4v6" />,
   close: <path d="m6 6 12 12M6 18 18 6" />,
   plus: <path d="M12 5v14M5 12h14" />,
   arrow: <path d="M12 19V5m-6 6 6-6 6 6" />,

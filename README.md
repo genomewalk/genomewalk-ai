@@ -15,7 +15,7 @@ npm ci
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173/>. Choose a local file or the **GIAB HG002** public sample, inspect preparation, then continue to chat. Choose an answer model explicitly; none loads on page load.
+Open <http://127.0.0.1:5173/>. Choose a local file or the **GIAB HG002** public sample, inspect preparation, then continue to chat. Choose an answer model explicitly; none loads on page load. Once it is ready, open **Model settings** in the sidebar to inspect or adjust the planner and answer separately. Edits last until you unload or reload the model, switch models, or refresh the page.
 
 Supported inputs:
 

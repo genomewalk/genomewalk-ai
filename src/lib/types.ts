@@ -181,7 +181,23 @@ export interface EngineOptions {
   onProgress(progress: { progress: number; text: string }): void;
   onFatal(error: Error): void;
 }
+export type SamplingEdits = Partial<
+  Record<
+    | 'temperature'
+    | 'top_p'
+    | 'max_tokens'
+    | 'presence_penalty'
+    | 'frequency_penalty'
+    | 'repetition_penalty',
+    number
+  >
+> & {
+  seed?: number | null;
+  extra_body?: { enable_thinking: boolean };
+};
+export type ModelSettings = { planner?: SamplingEdits; answer?: SamplingEdits };
 export interface ModelLease {
+  settings: ModelSettings;
   model: ModelProfile;
   epoch: number;
 }

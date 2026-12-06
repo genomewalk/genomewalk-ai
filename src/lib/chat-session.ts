@@ -483,6 +483,7 @@ export class ChatSession {
       this.history,
       lease.model,
       summary,
+      lease.settings.planner,
     );
     const { messages: queryMessages, generation, ...historyBudget } = planning;
     let queryRequest: ModelRequest | undefined;
@@ -570,6 +571,7 @@ export class ChatSession {
         publicationLabels,
         history: this.history,
         summary: prepared.summary,
+        settings: lease.settings.answer,
       },
     );
     signal.throwIfAborted();

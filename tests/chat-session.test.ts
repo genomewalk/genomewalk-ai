@@ -662,8 +662,23 @@ test('local mode uses real matching, complete history and compact requests; no c
   );
   assert.equal(first!.journey!.steps.find((s) => s.id === 'context')!.data!.submitted, true);
   assert.ok(!JSON.stringify(requests).includes('SENTINEL'));
+  assert.ok(
+    local.applySettings({
+      planner: { temperature: 0.15, max_tokens: 120 },
+      answer: { temperature: 0.6, max_tokens: 380, seed: 11 },
+    }),
+  );
   await session.send('Which of those?');
   assert.equal(session.state.error, null);
+  assert.equal(requests[2]!.temperature, 0.15);
+  assert.equal(requests[2]!.max_tokens, 120);
+  assert.deepEqual(requests[2]!.response_format, requests[0]!.response_format);
+  assert.equal(requests[2]!.seed, 42);
+  assert.equal(requests[3]!.seed, 11);
+  assert.equal(requests[3]!.temperature, 0.6);
+  assert.equal(requests[3]!.max_tokens, 380);
+  const budget = session.state.messages.at(-1)!.context!;
+  assert.equal(budget.inputTokenLimit, local.state.model!.contextWindowTokens - 380);
   assert.equal(scans, 1);
   assert.equal(session.state.messages.at(-1)!.context!.historyTurns, 1);
   assert.deepEqual(

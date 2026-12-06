@@ -345,3 +345,92 @@
   padding-block: 8px;
   background: #fffefa;
 }
+.browse-models:disabled {
+  color: var(--muted);
+  opacity: 0.55;
+}
+.model-settings {
+  width: min(550px, calc(100vw - 24px));
+}
+.settings-model,
+.settings-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 8px 0 0;
+}
+.settings-grid {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.settings-grid th,
+.settings-grid td {
+  text-align: left;
+  padding: 9px 6px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--line);
+}
+.settings-grid thead {
+  background: #eef2e9;
+}
+.settings-grid th:first-child {
+  width: 48%;
+}
+.settings-grid th {
+  font-weight: 600;
+}
+.settings-grid small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.35;
+  margin-top: 3px;
+}
+.settings-grid input[type='number'] {
+  appearance: textfield;
+  width: 100%;
+  min-width: 0;
+  padding: 6px;
+  color: var(--ink);
+  border: 1px solid #cbd5c6;
+  border-radius: 6px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  background: white;
+}
+.settings-grid .setting-invalid {
+  display: none;
+  color: #983c25;
+}
+.settings-grid input:enabled:invalid {
+  border-color: #983c25;
+}
+.settings-grid input:enabled:invalid + .setting-invalid {
+  display: block;
+}
+.settings-grid input[type='number']::-webkit-inner-spin-button,
+.settings-grid input[type='number']::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.settings-grid input[type='checkbox'] {
+  accent-color: var(--ink);
+}
+.settings-grid td label {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.settings-note {
+  margin-top: 14px;
+}
+.settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 16px;
+}
