@@ -338,7 +338,7 @@ test('a complete turn fits at the exact formatted token limit and is omitted one
   assert.equal(smaller.omittedHistoryTurns, history.length);
 });
 
-test('a supplied topic triggers search regardless of question wording, with the same summary for both calls', async () => {
+test('a supplied topic triggers search with catalog totals for planning and full examples for answering', async () => {
   for (const question of [
     'Which variants should I be most concerned about?',
     'Review hearing variants',
@@ -361,13 +361,16 @@ test('a supplied topic triggers search regardless of question wording, with the 
     const plannerMessages = h.requests[0]!.messages;
     assert.equal(plannerMessages.length, 2);
     assert.equal(plannerMessages[0]!.role, 'system');
-    assert.ok(plannerMessages[0]!.content.startsWith(summary));
+    const totals = summary.slice(0, summary.indexOf('\n\nVariants prioritized for review'));
+    assert.ok(totals.includes('With linked publications:'));
+    assert.ok(plannerMessages[0]!.content.startsWith(totals));
+    assert.doesNotMatch(plannerMessages[0]!.content, /Variants prioritized for review|FIXTURE/);
     assert.deepEqual(plannerMessages[1], { role: 'user', content: question });
     assert.ok(h.requests[1]!.messages.at(-1)!.content.includes(summary));
     assert.equal(
       h.session.state.messages.at(-1)!.journey!.steps.find((s) => s.id === 'query')!.data!
         .catalogSummary,
-      buildCatalogSummary(rows),
+      totals,
     );
   }
 });

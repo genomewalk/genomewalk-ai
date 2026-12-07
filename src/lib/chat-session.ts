@@ -443,7 +443,9 @@ export class ChatSession {
       this.updateMessage(id, { result: prepared.result });
       signal.throwIfAborted();
       const turn = { id, question, signal, lease };
-      const plan = await this.planQuestion(turn, prepared.summary);
+      // The summary's first paragraph holds the totals. Named examples follow it.
+      const [catalogTotals = ''] = prepared.summary.split('\n\n', 1);
+      const plan = await this.planQuestion(turn, catalogTotals);
       const ranked = await this.retrieve(prepared, plan, signal, id);
       await this.answerQuestion(turn, prepared, plan, ranked);
       this.end(id, 'complete');
