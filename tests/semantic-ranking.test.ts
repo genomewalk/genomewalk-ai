@@ -110,7 +110,7 @@ test('partial pools, duplicate indices and invalid similarities fail visibly', (
   assert.deepEqual(rankSemantic([], []), []);
 });
 
-test('each question searches the full pool, answers once and preserves history', async () => {
+test('topic questions score the pool and overviews reuse the prepared summary', async () => {
   const requests: ModelRequest[] = [];
   const operations: string[] = [];
   let plan: SearchPlan = { query: 'synthetic topic' };
@@ -150,7 +150,10 @@ test('each question searches the full pool, answers once and preserves history',
   assert.equal(requests.length, 2);
   assert.equal(requests[1]!.response_format, undefined);
   assert.equal(first!.content, 'The supplied records list this condition.');
-  assert.equal(JSON.parse(requests[1]!.messages.at(-1)!.content.split('\n')[1]!).length, 5);
+  assert.equal(
+    requests[1]!.messages.at(-1)!.content.split('This variant is recorded').length - 1,
+    5,
+  );
   {
     const context = first!.context!;
     assert.equal(context.included + context.omitted, 30);
@@ -164,7 +167,7 @@ test('each question searches the full pool, answers once and preserves history',
     first!.journey!.steps.find((step) => step.id === 'semantic')!.data!.scores!.length,
     30,
   );
-  assert.equal(requests[1]!.messages[0]!.content, ANSWER_PROMPT);
+  assert.equal(requests[1]!.messages[0]!.content, ANSWER_PROMPT + '\n\n' + prepared.summary);
   plan = { query: 'another topic resolved by planner' };
   await session.send('Follow-up or topic change');
   const follow = session.state.messages.at(-1)!;
@@ -185,6 +188,14 @@ test('each question searches the full pool, answers once and preserves history',
   plan = { query: 'general question' };
   await session.send('General question');
   assert.equal(session.state.messages.at(-1)!.context!.historyTurns, 3);
+  plan = { overview: true };
+  for (const question of ['Give me an overview', 'Just the total, please']) {
+    await session.send(question);
+    const answer = requests.at(-1)!;
+    assert.equal(session.state.messages.at(-1)!.context!.included, 0);
+    assert.equal(answer.messages[0]!.content, ANSWER_PROMPT + '\n\n' + prepared.summary);
+    assert.deepEqual(answer.messages.at(-1), { role: 'user', content: question });
+  }
   assert.deepEqual(operations, ['score', 'score', 'score', 'score']);
   assert.equal(session.state.error, null);
   session.dispose();

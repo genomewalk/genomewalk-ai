@@ -27,10 +27,14 @@ test('answer candidates preserve every source field and link without duplicate U
   const c = await context([rows[0]!, rows[1]!, rows[3]!]);
   const before = structuredClone(c.recordReference);
   const reference = buildAnswerReference(c.recordReference);
-  assert.equal(
-    c.messages.at(-1)!.content.split('\n\n### ')[0],
-    `Matched variant records:\n${JSON.stringify(reference.records)}\n\n${buildCatalogSummary(rows)}\n\nSearch topic: ${plan.query}\n\nQuestion: ${fixture.question}`,
-  );
+  const latest = c.messages.at(-1)!.content;
+  assert.ok(latest.endsWith(fixture.question));
+  for (const record of reference.records) {
+    assert.ok(latest.includes(record.description));
+    for (const source of sourceLinks({ ...record, papers: record.papers.slice(0, 5) }))
+      assert.ok(latest.includes(source.link));
+  }
+  assert.ok(c.messages[0]!.content.endsWith(buildCatalogSummary(rows)));
   assert.match(
     reference.records[0]!.description,
     /Catalog review group: Less-reviewed disease claims/,
@@ -39,7 +43,7 @@ test('answer candidates preserve every source field and link without duplicate U
   assert.deepEqual(c.recordReference, before);
   assert.equal(Object.hasOwn(reference, 'note'), false);
   assert.match(c.messages[0]!.content, /not mapped to individual conditions/);
-  assert.match(c.messages[0]!.content, /no paper text/);
+  assert.match(c.messages[0]!.content, /require the paper text/);
   for (const [index, original] of c.recordReference.records.entries()) {
     const record = reference.records[index]!;
     assert.equal(record.gene?.name ?? null, original.gene);
@@ -77,6 +81,19 @@ test('answer candidates preserve every source field and link without duplicate U
     ),
   );
   assert.ok(sourceLinks(reference.records[0]!).some((s) => s.link.includes('/gene/?term=CDKN2B')));
+});
+
+test('missing names and identifiers are explicit within their own evidence record', async () => {
+  const c = await context([{ ...rows[0]!, gene: '', rsids: '', conditions: '' }, rows[0]!]);
+  const [unnamed, named] = buildAnswerReference(c.recordReference).records;
+  assert.match(
+    unnamed!.description,
+    /Not supplied for this record: gene name, dbSNP ID, listed conditions\./,
+  );
+  assert.equal(unnamed!.gene, null);
+  assert.deepEqual(unnamed!.variants, []);
+  assert.doesNotMatch(named!.description, /Not supplied for this record:/);
+  assert.ok(c.messages.at(-1)!.content.includes(unnamed!.description));
 });
 
 test('publication links and absence remain source facts, never paper contents', async () => {
@@ -159,10 +176,8 @@ test('answers share one prompt and sampling policy while query generation stays 
     const overview = await buildAnswerContext(fixtureTokenCount, 'Overview', rows, result, model, {
       overview: true,
     });
-    assert.equal(
-      overview.messages.at(-1)!.content.split('\n\n### ')[0],
-      `Matched variant records:\n${JSON.stringify(buildAnswerReference(overview.recordReference).records)}\n\n${buildCatalogSummary(rows)}\n\nRecord order: catalog review priority.\n\nQuestion: Overview`,
-    );
+    assert.equal(overview.messages.at(-1)!.content, 'Overview');
+    assert.equal(overview.included, 0);
     for (const answerContext of [
       c,
       overview,
@@ -173,7 +188,10 @@ test('answers share one prompt and sampling policy while query generation stays 
         history,
       }),
     ]) {
-      assert.equal(answerContext.messages[0]!.content, ANSWER_PROMPT);
+      assert.equal(
+        answerContext.messages[0]!.content,
+        ANSWER_PROMPT + '\n\n' + buildCatalogSummary(rows),
+      );
       const request = localModelRequest(model, answerContext.messages, answerContext.generation);
       assert.equal(request.temperature, 0.7);
       assert.equal(request.top_p, 0.8);
@@ -207,10 +225,7 @@ test('answers share one prompt and sampling policy while query generation stays 
 
 test('missing candidates remain an empty list rather than a negative genome finding', async () => {
   const c = await context([]);
-  assert.equal(
-    c.messages.at(-1)!.content,
-    `Matched variant records:\n[]\n\n${buildCatalogSummary(rows)}\n\nSearch topic: ${plan.query}\n\nQuestion: ${fixture.question}`,
-  );
+  assert.equal(c.messages.at(-1)!.content, fixture.question);
   assert.equal(c.included, 0);
   assert.equal(c.recordReference.records.length, 0);
 });
@@ -242,40 +257,25 @@ test('rsIDs and source URLs survive, while malformed or missing identifiers are 
   assert.ok(!wire.includes('rs99999'));
 });
 
-test('copyable headings use each record’s own source URLs and yield space to conversation history', async () => {
-  const profile = LOCAL_MODELS[0]!;
-  const history = [{ question: 'Earlier question', answer: 'Earlier answer' }];
-  const candidates = [rows[0]!, rows[1]!];
-  const fit = (contextWindowTokens: number) =>
-    buildAnswerContext(
-      testTokenCount,
-      fixture.question,
-      candidates,
-      result,
-      { ...profile, contextWindowTokens },
-      plan,
-      { history },
-    );
-  const full = await fit(32768);
-  const latest = full.messages.at(-1)!.content;
-  const headings = latest.split('\n').filter((line) => line.startsWith('### '));
-  const records = buildAnswerReference(full.recordReference).records;
-  assert.deepEqual(
-    headings,
-    records.map(
-      (record) =>
-        '### ' +
-        [record.gene, ...record.variants, record.clinvar, record.gnomad]
-          .filter((s) => s !== null)
-          .map((s) => `[${s.name}](${s.link})`)
-          .join(' · '),
-    ),
-  );
-  const original = latest.split('\n\n### ')[0]!;
-  const tight = await fit(
-    full.inputTokens - (latest.length - original.length) + full.responseTokenLimit,
-  );
-  assert.deepEqual(tight.recordReference, full.recordReference);
-  assert.equal(tight.historyTurns, 1);
-  assert.equal(tight.messages.at(-1)!.content, original);
+test('each detailed record has copyable source links exactly once in the user message', async () => {
+  const c = await context([rows[0]!]);
+  const record = buildAnswerReference(c.recordReference).records[0]!;
+  const latest = c.messages.at(-1)!.content;
+  for (const source of sourceLinks(record)) {
+    assert.equal(latest.split(source.link).length, 2);
+    assert.ok(latest.includes(`[${source.name}](${source.link})`));
+  }
+});
+
+test('the prompt labels a five-paper preview and the inspector retains the complete bibliography', async () => {
+  const row = { ...rows[0]!, pmids: '101,102,103,104,105,106,107' };
+  const c = await context([row]);
+  const papers = c.recordReference.records[0]!.fields.find(
+    (field) => field.label === 'Publications',
+  )!;
+  assert.equal(papers.sources.length, 7);
+  assert.match(papers.text!, /7 publications.*first 5 links/);
+  const message = c.messages.at(-1)!.content;
+  for (const [i, source] of papers.sources.entries())
+    assert.equal(message.includes(source.url), i < 5);
 });

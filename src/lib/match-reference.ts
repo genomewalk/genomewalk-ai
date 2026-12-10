@@ -18,7 +18,7 @@ function describeVariant(variant: ReturnType<typeof matchForLocalModel>['variant
   return `This variant is recorded on chromosome ${variant.chromosome} at position ${position.format(variant.position)} in the ${variant.build} reference genome. The reference allele is ${variant.referenceAllele}; the matched allele in the selected file is ${variant.matchedAllele}.`;
 }
 
-function allelePercentage(value: unknown) {
+export function allelePercentage(value: unknown) {
   if (
     !['number', 'string'].includes(typeof value) ||
     String(value).trim() === '' ||
@@ -32,9 +32,15 @@ function allelePercentage(value: unknown) {
   return percent.format(value as number);
 }
 
-function describeCall(genotype: ReturnType<typeof matchForLocalModel>['genotype'], allele: string) {
+function describeCall(
+  genotype: ReturnType<typeof matchForLocalModel>['genotype'],
+  allele: string,
+  gt: string,
+) {
+  // Keep the source order and separators for VCF calls; array calls are unphased.
+  const separators = gt?.match(/[|/]/g) ?? [];
   const observed = genotype.alleles?.length
-    ? `The selected file contains ${genotype.alleles.join(' and ')}.`
+    ? `The sample genotype is ${genotype.alleles.map((base, index) => (index === 0 ? base : (separators[index - 1] ?? '/') + base)).join('')}.`
     : 'The observed alleles are not supplied.';
   const copies = genotype.matchedAlleleCopies;
   const count =
@@ -72,7 +78,7 @@ export function compactMatch(row: MatchedRow) {
     gene: variant.gene,
     reviewGroup: catalogReviewGroup(row),
     variant: describeVariant(variant),
-    yourCall: describeCall(genotype, variant.matchedAllele),
+    yourCall: describeCall(genotype, variant.matchedAllele, row.call.gt),
     clinvar: classification
       ? `“${classification}” for the ${variant.matchedAllele} allele.`
       : `Not supplied for the ${variant.matchedAllele} allele.`,

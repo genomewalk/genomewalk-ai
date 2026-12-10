@@ -61,10 +61,10 @@ The build context is allowlisted. Checks and compilation run without network acc
 
 ## The flow
 
-1. **Prepare once.** The browser matches the file against the catalog, builds a compact summary of all matched variants, and indexes their conditions, gene names and variant IDs.
+1. **Prepare once.** The browser matches the file against the catalog, builds a compact summary of all matched variants, and indexes their gene names, rsIDs, conditions, ClinVar numbers and genomic coordinates.
 2. **Find the scope.** The local model uses the question, summary and recent conversation to write a topic query. For a catalog-wide question it requests an overview.
-3. **Choose records.** Overviews use the leading records in catalog review order. For a specific topic, ColBERT Small ranks all matches by token-level similarity.
-4. **Answer.** The local model gets the summary, question, up to three overview records or five topic matches and the recent exchanges that fit. The grouped summary includes catalog-wide counts and distinct listed condition or trait names. Open the request journey to see the query decision, record order and model input.
+3. **Use the summary or search.** An overview uses the counts and linked examples prepared with the genome. A topic query uses ColBERT Small to rank the matched records.
+4. **Answer.** The answering system prompt includes the catalog summary. The model gets the latest question and recent conversation that fits. A topic question can also include up to five detailed records. Open the request journey to see the query decision, record order and model input.
 
 The chat renders the model’s Markdown. The model can retrieve an unrelated record or misinterpret evidence.
 

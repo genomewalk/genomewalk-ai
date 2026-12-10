@@ -1,9 +1,9 @@
-import type { MatchedRow } from './types.ts';
+import type { GenomeSource, MatchedRow } from './types.ts';
 import { validPmid } from '../vendor/genomewalk/catalogues/publication-format.ts';
 import { condList } from './genomewalk/conditions.ts';
-import { alleleFraction, refSnpIds } from './local-evidence.ts';
-import { RECORD_LIMIT } from '../config/evidence-answer.ts';
+import { alleleFraction, matchForLocalModel, markdownLink, geneSource } from './local-evidence.ts';
 import { DISEASE_CLASS_ORDER, REVIEW_GROUPS } from '../config/evidence-ranking.ts';
+import { allelePercentage } from './match-reference.ts';
 import { rankCatalogForReview } from './evidence-ranking.ts';
 
 const categories = [
@@ -68,18 +68,30 @@ function field(value?: string | null) {
 }
 
 function example({ row, stars, conditions }: SummaryEntry) {
-  const rsid = refSnpIds(row.rsids)[0];
+  const { sources, genotype } = matchForLocalModel(row, row.build ?? 'GRCh38');
+  const rsid = sources.dbsnp[0];
   const gene = row.gene?.trim();
-  const terms = [gene && gene !== '.' ? gene : '', rsid].filter(Boolean);
+  const terms = [
+    gene && gene !== '.' && gene.length <= 160 ? markdownLink(gene, geneSource(gene).url) : '',
+    rsid && markdownLink(rsid.label, rsid.url),
+  ].filter(Boolean);
   const subject = terms.join(' ');
   const more = conditions.length > 1 ? ' (+' + (conditions.length - 1) + ' more)' : '';
   const classification = row.classification?.replaceAll('_', ' ').replaceAll('|', '; ');
   const values = [
-    field(subject),
-    field(classification),
+    subject || '—',
+    sources.clinvarUrl
+      ? markdownLink(field(classification), sources.clinvarUrl)
+      : field(classification),
     stars ?? 'unknown',
     field(conditions[0]) + more,
   ];
+  const frequency = allelePercentage(row.af);
+  const frequencyLabel = frequency === null ? 'not supplied' : field(row.alt) + ' ' + frequency;
+  values.push(
+    field(genotype.alleles?.join(' and ')),
+    sources.gnomadUrl ? markdownLink(frequencyLabel, sources.gnomadUrl) : frequencyLabel,
+  );
   if (!rsid) {
     const id =
       row.variationid && /^[1-9][0-9]*$/.test(row.variationid)
@@ -90,7 +102,10 @@ function example({ row, stars, conditions }: SummaryEntry) {
   return values.join(' | ');
 }
 
-export function buildCatalogSummary(matches: readonly MatchedRow[]): string {
+export function buildCatalogSummary(
+  matches: readonly MatchedRow[],
+  source?: Pick<GenomeSource, 'kind' | 'label'>,
+): string {
   const entries = rankCatalogForReview(matches).map(({ index, group, priority }) => {
     const row = matches[index]!;
     return {
@@ -122,17 +137,17 @@ export function buildCatalogSummary(matches: readonly MatchedRow[]): string {
     if (alleleFraction(row.af) !== null) frequency++;
     if (row.pmids?.split(',').some((id) => validPmid(id.trim()))) publications++;
   }
-  const shortlist = entries.slice(0, RECORD_LIMIT.overview);
+  const shortlist = entries.slice(0, 3);
   const examples: string[] = [];
   if (shortlist.length)
     examples.push(
       '',
       'Variants prioritized for review',
-      'Gene and variant ID | Reported classification | Stars | One listed condition or trait',
+      'Gene and variant ID | Reported classification | Stars | One listed condition or trait | Sample alleles | Overall allele frequency',
     );
   for (const [group, total] of groups) {
     const shown = shortlist.filter((entry) => entry.group === group);
-    if (!shown.length) continue;
+    if (!total) continue;
     const count = total === 1 ? '1 variant' : `${total} variants`;
     const coverage = shown.length === total ? count : `${count}, ${shown.length} shown`;
     examples.push('', `${group} (${coverage})`, ...shown.map(example));
@@ -147,15 +162,15 @@ export function buildCatalogSummary(matches: readonly MatchedRow[]): string {
     }
   }
   return [
-    'Catalog summary (matched variants in this DNA file)',
+    `Catalog summary (matched variants in ${source?.kind === 'example' ? source.label : 'this DNA file'})`,
     `Total variants: ${matches.length}`,
-    `Distinct named genes: ${genes.size}. Variants without a supplied gene: ${unnamed}.`,
+    `Variants with a named gene: ${matches.length - unnamed}. Variants without a supplied gene: ${unnamed}. Distinct named genes: ${genes.size}.`,
     `Distinct condition or trait names listed across matches: ${conditionNames.size}.`,
     `Primary ClinVar groups: ${countsLine(primary)}.`,
     `Review stars (stars: number of variants): ${Array.from(reviews, ([star, n]) => `${star}: ${n}`).join(', ')}.`,
     `Categories (can overlap): ${countsLine(topics)}.`,
     `Review priority: ${countsLine(groups)}.`,
-    `With overall gnomAD frequency: ${frequency}. With linked publications: ${publications}.`,
+    `With overall gnomAD frequency: ${frequency}. Missing an overall frequency: ${matches.length - frequency}. With linked publications: ${publications}.`,
     ...examples,
   ].join('\n');
 }

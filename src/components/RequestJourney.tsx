@@ -122,7 +122,7 @@ export function RequestJourney({ message }: { message: ChatMessage }) {
         <Stats
           items={[
             ['Decision', plan.query ? 'Search for a topic' : 'Catalog overview'],
-            ['Search topic', plan.query ?? 'None · records in review order'],
+            ['Search topic', plan.query ?? 'Prepared catalog summary'],
             ['Earlier exchanges read', number(query?.historyTurns)],
           ]}
         />
@@ -154,10 +154,10 @@ export function RequestJourney({ message }: { message: ChatMessage }) {
   const inputDetail = (
     <>
       <p className="step-description">
-        The local model receives your question, the catalog summary, up to{' '}
-        {context?.maxNewRecords ?? recordLimit(plan)} candidate records and the newest complete
-        conversation exchanges that fit. It is asked to use only relevant records, which may be
-        none. The complete genome and search vectors are not part of this input.
+        The model receives your question, the catalog summary and the recent conversation that fits.
+        {plan?.overview
+          ? ' The summary already contains review groups and priority examples.'
+          : ` Up to ${context?.maxNewRecords ?? recordLimit(plan)} detailed records can accompany a topic question.`}
       </p>
       {context ? (
         <>
@@ -171,7 +171,7 @@ export function RequestJourney({ message }: { message: ChatMessage }) {
           )}
           <Stats
             items={[
-              ['Candidate records', number(context.included)],
+              ['Additional records', number(context.included)],
               ['Earlier exchanges', number(context.historyTurns)],
               [
                 'Input size',
@@ -179,6 +179,11 @@ export function RequestJourney({ message }: { message: ChatMessage }) {
               ],
             ]}
           />
+          {input?.catalogSummary && (
+            <Disclosure title="Catalog summary and linked examples">
+              <MarkdownResponse content={input.catalogSummary.replaceAll('\n', '  \n')} />
+            </Disclosure>
+          )}
           {!!recordCount && <h3>Records available to the model</h3>}
           {reference?.records.map((record) => (
             <RecordReference key={record.id} record={record} />
@@ -217,10 +222,8 @@ export function RequestJourney({ message }: { message: ChatMessage }) {
   const answerDetail = (
     <>
       <p className="step-description">
-        The local model uses the conversation and relevant candidates to answer your latest
-        question. General explanations can use model knowledge. The chat shows its generated
-        Markdown. Inspect supplied records and their source links in Model input; supplied records
-        are not necessarily used in the answer.
+        The local model answers your latest question. Open Model input to see the catalog summary,
+        conversation and sources available for this reply.
       </p>
       {['complete', 'running'].includes(steps.answer.status) && (
         <p className="step-footnote">
@@ -241,6 +244,20 @@ export function RequestJourney({ message }: { message: ChatMessage }) {
           ]}
         />
       )}
+      {answer?.firstAttempt && (
+        <Disclosure title="First attempt" note="Reached the output limit">
+          <RawText label="Partial answer">{answer.firstAttempt.raw}</RawText>
+          {answer.firstAttempt.usage && (
+            <p className="step-footnote">
+              {number(answer.firstAttempt.usage.completion_tokens)} output tokens in the first
+              draft.
+            </p>
+          )}
+          <Disclosure title="First input">
+            <RawMessages messages={answer.firstAttempt.messages} />
+          </Disclosure>
+        </Disclosure>
+      )}
       {answer?.raw && (
         <Disclosure title="Raw model output" note="Markdown as generated">
           <RawText>{answer.raw}</RawText>
@@ -255,7 +272,9 @@ export function RequestJourney({ message }: { message: ChatMessage }) {
   const summary = ['error', 'stopped'].includes(status ?? '')
     ? `${STEP_STATUS[status!]} · open a step for details`
     : context?.submitted
-      ? `${number(result?.matches.length)} matches reviewed → ${recordCount} records provided to the local model`
+      ? plan?.overview
+        ? `Catalog summary · ${number(result?.matches.length)} matched variants`
+        : `${number(result?.matches.length)} matches reviewed → ${recordCount} records provided to the local model`
       : 'Working on your question on this device…';
   const trail = [
     { ...steps.query, label: 'Question', detail: questionDetail, accent: tones.blue.main },

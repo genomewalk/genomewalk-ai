@@ -16,8 +16,7 @@ env.backends.onnx.wasm!.numThreads = 1;
 env.backends.onnx.wasm!.wasmPaths = { wasm: wasmURL, mjs: wasmModuleURL };
 let model: PreTrainedModel | undefined;
 let tokenizer: PreTrainedTokenizer | undefined;
-let documentCount = -1;
-let vectors: Float32Array[] = [];
+let recordVectors: Float32Array[][] | undefined;
 const progress = (id: number, message: string) =>
   self.postMessage({ id, type: 'progress', message });
 const options = (model: typeof EMBEDDING_MODEL, id: number): PretrainedModelOptions => ({
@@ -41,39 +40,49 @@ async function encode(texts: string[], kind: 'query' | 'document') {
 self.onmessage = async ({ data: { id, operation, payload } }: MessageEvent<SearchOperation>) => {
   try {
     if (operation === 'index') {
-      documentCount = -1;
-      vectors = [];
+      recordVectors = undefined;
       tokenizer ??= await AutoTokenizer.from_pretrained(
         EMBEDDING_MODEL.id,
         options(EMBEDDING_MODEL, id),
       );
       model ??= await AutoModel.from_pretrained(EMBEDDING_MODEL.id, options(EMBEDDING_MODEL, id));
-      for (let i = 0; i < payload.documents.length; i += RETRIEVAL.batchSize) {
-        const batch = payload.documents.slice(i, i + RETRIEVAL.batchSize);
-        vectors.push(...(await encode(batch, 'document')));
+      const groups = payload.documents.map((text, index) => {
+        const identifiers = payload.identifiers?.[index];
+        return identifiers ? [text, identifiers].filter(Boolean) : [text];
+      });
+      const passages = groups.flatMap((group, record) => group.map((text) => ({ record, text })));
+      const indexed = groups.map((): Float32Array[] => []);
+      for (let i = 0; i < passages.length; i += RETRIEVAL.batchSize) {
+        const batch = passages.slice(i, i + RETRIEVAL.batchSize);
+        const vectors = await encode(
+          batch.map(({ text }) => text),
+          'document',
+        );
+        batch.forEach(({ record }, j) => indexed[record]!.push(vectors[j]!));
         progress(
           id,
-          `Embedding matched records: ${vectors.length.toLocaleString()} / ${payload.documents.length.toLocaleString()}`,
+          `Embedding search passages: ${(i + batch.length).toLocaleString()} / ${passages.length.toLocaleString()}`,
         );
       }
-      documentCount = payload.documents.length;
+      recordVectors = indexed;
       self.postMessage({
         id,
         type: 'result',
-        result: { count: vectors.length, dimensions: RETRIEVAL.dimensions },
+        result: { count: indexed.length, dimensions: RETRIEVAL.dimensions },
       });
     } else if (operation === 'score') {
-      if (!model || vectors.length !== documentCount)
-        throw new Error('Prepare the local search index first.');
-      if (!vectors.length) {
+      if (!model || !recordVectors) throw new Error('Prepare the local search index first.');
+      if (!recordVectors.length) {
         self.postMessage({ id, type: 'result', result: [] });
         return;
       }
       const [query] = await encode([payload.query], 'query');
       // Native ColBERT MaxSim over the entire pool, without lexical/field bonuses.
-      const result = vectors.map((vector, index) => ({
+      const result = recordVectors.map((passages, index) => ({
         index,
-        similarity: maxSim(query!, vector, RETRIEVAL.dimensions),
+        similarity: Math.max(
+          ...passages.map((vector) => maxSim(query!, vector, RETRIEVAL.dimensions)),
+        ),
       }));
       self.postMessage({ id, type: 'result', result });
     } else throw new Error('Unknown local search operation.');

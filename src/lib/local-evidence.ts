@@ -1,5 +1,11 @@
 import type { CatalogRow, MatchedRow, SourceLink } from './types.ts';
 
+export function markdownLink(name: string, link: string) {
+  const label = name.replace(/[\\[\]*_`~]/g, (char) => '\\' + char);
+  const url = link.replace(/[\\()]/g, (char) => '\\' + char);
+  return `[${label}](${url})`;
+}
+
 // The prepared catalog supplies symbols, not numeric NCBI Gene IDs.
 export function geneSource(gene: string): SourceLink {
   return {

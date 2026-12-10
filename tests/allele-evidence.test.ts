@@ -128,7 +128,7 @@ test('same-position FH alleles stay distinct through matching, annotation hydrat
   assert.ok(!request.includes('NOP10'));
   const rendered = JSON.stringify(buildAnswerReference(context.recordReference));
   assert.doesNotMatch(rendered, /These results are from/);
-  assert.match(rendered, /selected file contains T and TGAGA/);
+  assert.match(rendered, /sample genotype is T\/TGAGA/);
   assert.match(
     context.recordReference.records[0]!.fields.find((f) => f.label === 'ClinVar classification')!
       .sources[0]!.url,
@@ -160,8 +160,8 @@ test('answer requests preserve synthetic genotype facts without genome-source me
     assert.doesNotMatch(JSON.stringify(context.messages), /genomeSource/);
     const rendered = JSON.stringify(buildAnswerReference(context.recordReference));
     assert.doesNotMatch(rendered, /genomeSource/);
-    assert.match(rendered, /selected file contains TGAGAGA and TGAGAGA/);
-    assert.match(rendered, /selected file contains G and A/);
+    assert.match(rendered, /sample genotype is TGAGAGA\/TGAGAGA/);
+    assert.match(rendered, /sample genotype is G\/A/);
     assert.doesNotMatch(rendered, /your file|Your file/);
   }
 });

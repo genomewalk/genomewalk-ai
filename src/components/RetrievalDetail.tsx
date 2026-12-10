@@ -15,24 +15,19 @@ export function RetrievalDetail({ message, step }: { message: ChatMessage; step:
     <>
       <p className="step-description">
         {plan?.overview
-          ? 'The overview uses the same review priority as the catalog summary.'
-          : 'The local embedding model orders matched variants by similarity to the search query.'}{' '}
-        Up to {limit} new records are prepared for the answer, as space allows. This order helps
-        choose records to review; it does not measure personal risk.
+          ? 'The catalog summary already contains group totals and priority examples. This question uses that summary.'
+          : `The embedding model ranks matched variants by similarity to the search topic. Up to ${limit} records are prepared for the answer.`}
       </p>
       {data?.rows && (
         <>
           <Stats
             items={[
-              [
-                plan?.overview ? 'Ordering' : 'Search topic',
-                data.query ?? 'Catalog review priority',
-              ],
+              ['Search topic', data.query ?? '—'],
               ['Matches considered', data.total?.toLocaleString() ?? '—'],
               ['Records for the answer', `Up to ${limit}`],
             ]}
           />
-          <h3>{plan?.overview ? 'Matches in catalog review order' : 'Matches in search order'}</h3>
+          <h3>Matches in search order</h3>
           <p className="step-footnote">
             First {data.rows.length} of {data.total?.toLocaleString()}. Open a row to inspect its
             record.

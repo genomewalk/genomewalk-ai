@@ -237,7 +237,7 @@ export interface IndexResult {
   dimensions: number;
 }
 export interface SearchOperations {
-  index: { input: { documents: string[] }; output: IndexResult };
+  index: { input: { documents: string[]; identifiers?: string[] }; output: IndexResult };
   score: { input: { query: string }; output: SemanticHit[] };
 }
 export interface SearchClient {

@@ -13,7 +13,7 @@ import { bgzfBytes } from './helpers/bgzf.ts';
 import { identifyGenome } from '../src/lib/genome-source.ts';
 import { LocalModelSession } from '../src/lib/local-model-session.ts';
 import { ChatSession } from '../src/lib/chat-session.ts';
-import { searchDocument } from '../src/lib/semantic-search.ts';
+import { searchDocument, identifierPassage } from '../src/lib/semantic-search.ts';
 import { loadCatalogKeys, hydrateGenomewalkMatches } from '../src/lib/local-catalog.ts';
 import { buildAnswerContext } from '../src/lib/answer-context.ts';
 import { LOCAL_MODELS, getModelProfile } from '../src/config/models/index.ts';
@@ -116,12 +116,22 @@ const publicFetch: Fetcher = async (url) => {
   throw new Error(`Unexpected public request: ${url}`);
 };
 
+test('the identifier passage uses public catalog identifiers and needs no sample call', () => {
+  assert.equal(
+    identifierPassage({ variationid: '12345', chrom: 'X', pos: 90210 }),
+    'ClinVar variation 12345. chrX:90210.',
+  );
+  assert.equal(identifierPassage({ variationid: '12345' }), 'ClinVar variation 12345.');
+  assert.equal(identifierPassage({ chrom: '1', pos: 1234 }), 'chr1:1234.');
+  assert.equal(identifierPassage({ gene: 'GENE_X' }), '');
+});
+
 test('semantic documents exclude allele calls and exclude frequencies, classification and review from relevance', () => {
   assert.ok(!searchDocument(rows[0]!).includes('0/1'));
   assert.match(searchDocument(rows[0]!), /Inherited hearing loss/);
   assert.equal(
     searchDocument({ gene: 'GENE1', rsids: '123|rs456', conditions: 'Condition_1|Condition 2' }),
-    'Conditions: Condition 1; Condition 2. Gene: GENE1. Variant: rs123, rs456.',
+    'Gene: GENE1. Variant: rs123, rs456. Conditions: Condition 1; Condition 2.',
   );
   assert.equal(searchDocument({ gene: 'GENE1' }), 'Gene: GENE1.');
   assert.equal(searchDocument({ rsids: '123' }), 'Variant: rs123.');
@@ -156,7 +166,7 @@ test('readable input preserves actual evidence and every source link without int
   assert.deepEqual(compact.conflictingClassifications, ['Uncertain significance', 'Benign']);
   assert.equal(
     compact.yourCall,
-    'The selected file contains C and T. This call has 1 copy of the ClinVar T allele. The call is heterozygous (two different alleles).',
+    'The sample genotype is C/T. This call has 1 copy of the ClinVar T allele. The call is heterozygous (two different alleles).',
   );
   assert.equal(compact.clinvar, '“Conflicting classifications” for the T allele.');
   assert.equal(compact.sources.ClinVar, 'https://www.ncbi.nlm.nih.gov/clinvar/variation/1/');
@@ -258,10 +268,12 @@ test('topic and overview limits preserve rank and allow a smaller shortlist', as
   const two = await buildAnswerContext(testTokenCount, 'Compare', rows, result, profile, plan, {
     maxNewRecords: 2,
   });
+  assert.ok(topic.messages.at(-1)?.content.endsWith(`Search topic: ${plan.query}\n\nCompare`));
+  assert.equal(overview.messages.at(-1)?.content, 'Overview');
   assert.equal(topic.maxNewRecords, 5);
   assert.equal(topic.included, 5);
-  assert.equal(overview.maxNewRecords, 3);
-  assert.equal(overview.included, 3);
+  assert.equal(overview.maxNewRecords, 0);
+  assert.equal(overview.included, 0);
   assert.equal(two.included, 2);
   assert.deepEqual(topic.recordReference.records.slice(0, 2), two.recordReference.records);
   assert.equal(topic.omitted, rows.length - 5);
@@ -305,7 +317,7 @@ test('field descriptions keep calls, classification conflicts and unknown review
   );
   assert.equal(
     reference.yourCall,
-    'The selected file contains A and A. This call has 2 copies of the ClinVar A allele. The call is homozygous (two identical alleles).',
+    'The sample genotype is A/A. This call has 2 copies of the ClinVar A allele. The call is homozygous (two identical alleles).',
   );
   assert.deepEqual(reference.conflictingClassifications, [
     'Uncertain significance (2)',
@@ -315,6 +327,10 @@ test('field descriptions keep calls, classification conflicts and unknown review
   assert.match(
     compactMatch({ ...row, call: { ...row.call, alleles: ['A'], copies: 1 } }).yourCall,
     /haploid call \(one called allele\)/,
+  );
+  assert.match(
+    compactMatch({ ...row, call: { ...row.call, gt: '1|0', alleles: ['TG', 'T'] } }).yourCall,
+    /sample genotype is TG\|T\./,
   );
   const missing = compactMatch({
     ...row,
@@ -458,7 +474,7 @@ test('a broad answer includes full-pool totals even when retrieved candidates ar
         query: 'SYNTHETIC3',
       },
     );
-    assert.ok(c.messages.at(-1)!.content.includes(buildCatalogSummary(result.matches)));
+    assert.ok(c.messages[0]!.content.includes(buildCatalogSummary(result.matches)));
     assert.equal(c.messages.length, 2);
     assert.equal(c.historyTurns, 0);
     assert.deepEqual(
@@ -538,18 +554,23 @@ test('local mode uses real matching, complete history and compact requests; no c
   const operations: string[] = [];
   let scans = 0;
   let malformed = false;
+  let firstFailure: 'length' | 'malformed' | undefined;
   let query = plan.query;
   const engine = fakeEngine({
     dispose() {},
     async reset() {},
     async *complete(request) {
       requests.push(structuredClone(request));
+      const failure = request.response_format ? firstFailure : undefined;
+      if (failure) firstFailure = undefined;
       const content = !request.response_format
         ? 'These records contain the requested annotations.'
-        : malformed
+        : malformed || failure
           ? 'invalid JSON'
           : JSON.stringify({ query });
-      yield { choices: [{ delta: { content }, finish_reason: 'stop' }] };
+      yield {
+        choices: [{ delta: { content }, finish_reason: failure === 'length' ? 'length' : 'stop' }],
+      };
       yield {
         choices: [],
         usage: {
@@ -583,6 +604,7 @@ test('local mode uses real matching, complete history and compact requests; no c
       if (operation === 'index') {
         assert.ok('documents' in payload);
         assert.ok(payload.documents.every((s) => !s.includes('PRIVATE') && !s.includes('0/1')));
+        assert.deepEqual(payload.identifiers, rows.map(identifierPassage));
         return { count: payload.documents.length, dimensions: 384 };
       }
       if (operation === 'score')
@@ -720,6 +742,22 @@ test('local mode uses real matching, complete history and compact requests; no c
     session.state.messages.at(-1)!.context!.recordReference.records.map((r) => r.gene),
     rows.slice(0, 5).map((r) => r.gene),
   );
+  for (const failure of ['length', 'malformed'] as const) {
+    firstFailure = failure;
+    const start: number = requests.length;
+    const previousCount: number = session.history.length;
+    await session.send('And what do the records say about that?');
+    assert.equal(session.state.messages.at(-1)!.status, 'complete');
+    assert.equal(session.history.length, previousCount + 1);
+    const [firstPlan, secondPlan] = requests.slice(start);
+    assert.equal(requests.length - start, 3);
+    assert.deepEqual(firstPlan!.messages.slice(1), secondPlan!.messages.slice(1));
+    const trace = session.state.messages
+      .at(-1)!
+      .journey!.steps.find((s) => s.id === 'query')!.data!;
+    assert.equal(trace.firstAttempt?.raw, 'invalid JSON');
+    assert.deepEqual(trace.response, { query });
+  }
   session.forget();
   assert.equal(session.state.indexReady, false);
   assert.equal(session.history.length, 0);

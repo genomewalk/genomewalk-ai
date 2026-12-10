@@ -11,6 +11,7 @@ import type {
   ChatState,
   ChatMessage,
   JourneyStep,
+  StepData,
   StepStatus,
   PreparedIndex,
 } from './session-types.ts';
@@ -25,10 +26,10 @@ import { matchLocalGenome, identifyLocalGenome } from './genome-client.ts';
 import { chooseGenomeFile } from './genome-source.ts';
 import { EXAMPLE_GENOME } from '../config/example-genome.ts';
 import { loadCatalogKeys, hydrateGenomewalkMatches } from './local-catalog.ts';
-import { searchDocument } from './semantic-search.ts';
-import { buildAnswerContext } from './answer-context.ts';
+import { searchDocument, identifierPassage } from './semantic-search.ts';
+import { buildAnswerContext, fitShortRetry } from './answer-context.ts';
 import { compactMatch } from './match-reference.ts';
-import { rankSemantic, rankCatalogForReview } from './evidence-ranking.ts';
+import { rankSemantic } from './evidence-ranking.ts';
 import { createJourney, updateJourney, finishJourney } from './request-journey.ts';
 import { EMBEDDING_MODEL } from '../config/search.ts';
 import { buildCatalogSummary } from './catalog-summary.ts';
@@ -223,12 +224,17 @@ export class ChatSession {
       this.restoreSavedMatches(config, id) ??
       (await this.matchGenome(config, key, report, signal, id));
     const documents = result.matches.map(searchDocument);
+    const identifiers = result.matches.map(identifierPassage);
     this.updateMessage(id, { result });
     this.step(id, 'index', {
       status: 'running',
       summary: 'Loading the embedding model and indexing matched annotations locally…',
     });
-    const index = await this.search.call('index', { documents }, { signal, onProgress: report });
+    const index = await this.search.call(
+      'index',
+      { documents, identifiers },
+      { signal, onProgress: report },
+    );
     signal?.throwIfAborted();
     this.step(id, 'index', {
       status: 'complete',
@@ -240,8 +246,8 @@ export class ChatSession {
       source,
       total,
       result,
-      documents,
-      summary: buildCatalogSummary(result.matches),
+      documents: documents.map((text, i) => [text, identifiers[i]].filter(Boolean).join('\n')),
+      summary: buildCatalogSummary(result.matches, config.localGenome),
     };
     this.update({
       indexReady: true,
@@ -479,56 +485,85 @@ export class ChatSession {
       status: 'running',
       summary: 'Resolving the latest question and any references locally…',
     });
-    const planning = await buildLocalQueryContext(
-      this.local.countPromptTokens,
-      question,
-      this.history,
-      lease.model,
-      summary,
-      lease.settings.planner,
-    );
-    const { messages: queryMessages, generation, ...historyBudget } = planning;
-    let queryRequest: ModelRequest | undefined;
-    const { raw, finishReason, usage } = await readCompletion(
-      this.local.completePrivate(queryMessages, {
-        signal,
-        lease,
-        generation,
-        onRequest: (request) => {
-          queryRequest = structuredClone(request);
-          this.step(id, 'query', { data: { request: queryRequest, ...historyBudget } });
-        },
-      }),
-    );
-    const data = { request: queryRequest, raw, finishReason, usage, ...historyBudget };
-    if (finishReason !== 'stop') {
+    const attempt = async (context: string, firstAttempt?: StepData['firstAttempt']) => {
+      const planning = await buildLocalQueryContext(
+        this.local.countPromptTokens,
+        question,
+        this.history,
+        lease.model,
+        context,
+        lease.settings.planner,
+      );
+      const { messages, generation, ...historyBudget } = planning;
+      let request: ModelRequest | undefined;
+      const completion = await readCompletion(
+        this.local.completePrivate(messages, {
+          signal,
+          lease,
+          generation,
+          onRequest: (sent) => {
+            request = structuredClone(sent);
+            this.step(id, 'query', { data: { request, ...historyBudget, firstAttempt } });
+          },
+        }),
+      );
+      signal.throwIfAborted();
+      const data = { ...completion, request, ...historyBudget, firstAttempt };
       this.step(id, 'query', { data });
-      if (finishReason === 'length')
-        throw new Error(
-          `${lease.model.shortLabel} reached a token limit while writing the search plan. Try another local model.`,
-        );
-      throw new Error('Local search planning did not finish normally. Please try again.');
+      if (completion.finishReason !== 'length' && completion.finishReason !== 'stop')
+        throw new Error('Local search planning did not finish normally. Please try again.');
+      let plan: SearchPlan | undefined;
+      if (completion.finishReason === 'stop') {
+        try {
+          plan = parseLocalQuery(completion.raw);
+        } catch (error) {
+          if (firstAttempt) throw error;
+        }
+      }
+      return { plan, data, trace: { ...completion, messages } };
+    };
+    let result = await attempt(summary);
+    if (!result.plan) {
+      // Keep the question and conversation. Give a failed planner a shorter input once.
+      result = await attempt(
+        'Return one JSON object: {"overview":true} or {"query":"subject"}.',
+        result.trace,
+      );
     }
-    const plan = parseLocalQuery(raw);
+    if (!result.plan)
+      throw new Error(
+        `${lease.model.shortLabel} reached a token limit while writing the search plan. Try another local model.`,
+      );
     this.step(id, 'query', {
       status: 'complete',
-      summary: plan.query || 'Catalog overview',
-      data: { ...data, response: plan, catalogSummary: summary },
+      summary: result.plan.query || 'Catalog overview',
+      data: {
+        ...result.data,
+        response: result.plan,
+        catalogSummary: result.data.firstAttempt ? undefined : summary,
+      },
     });
-    return plan;
+    return result.plan;
   }
   async retrieve(prepared: PreparedIndex, plan: SearchPlan, signal: AbortSignal, id: number) {
+    if (plan.overview) {
+      this.step(id, 'semantic', {
+        status: 'skipped',
+        summary: 'Using the prepared catalog summary and its priority examples.',
+      });
+      return [];
+    }
     const matches = prepared.result.matches;
     this.step(id, 'semantic', {
       status: 'running',
       summary: `Considering all ${matches.length.toLocaleString()} usable matches…`,
     });
     this.update({ progressText: 'Finding relevant matches locally…' });
-    const ordered = plan.query
-      ? rankSemantic(await this.search.call('score', { query: plan.query }, { signal }), matches)
-      : rankCatalogForReview(matches);
+    const ordered = rankSemantic(
+      await this.search.call('score', { query: plan.query }, { signal }),
+      matches,
+    );
     signal.throwIfAborted();
-    const ordering = plan.query ? 'Semantic similarity' : 'Catalog review priority';
     const rows = ordered.slice(0, PREVIEW_LIMIT).map((hit) => ({
       ...hit,
       record: compactMatch(matches[hit.index]!),
@@ -536,7 +571,7 @@ export class ChatSession {
     }));
     this.step(id, 'semantic', {
       status: 'complete',
-      summary: `${matches.length.toLocaleString()} matches considered · ${ordering}`,
+      summary: `${matches.length.toLocaleString()} matches considered · Semantic similarity`,
       data: {
         query: plan.query,
         total: matches.length,
@@ -554,7 +589,7 @@ export class ChatSession {
   ) {
     this.step(id, 'context', {
       status: 'running',
-      summary: 'Preparing compact records within the selected model’s context budget…',
+      summary: 'Fitting the question and evidence to the model’s context window…',
     });
     // Public metadata comes from Genomewalk's static shards, never a PubMed API.
     // Missing labels leave the original PMID links usable.
@@ -577,42 +612,72 @@ export class ChatSession {
       },
     );
     signal.throwIfAborted();
-    const { messages, ...details } = context;
-    this.updateMessage(id, { context: details });
-    this.step(id, 'context', { data: { messages, ...details } });
-    this.update({
-      progressText: `${lease.model.shortLabel} is answering from the matched records…`,
-    });
-    const reply = this.local.completePrivate(messages, {
-      signal,
-      lease,
-      generation: context.generation,
-      onRequest: (request) => {
-        this.updateMessage(id, { context: { ...details, submitted: true }, evidenceAnswer: true });
-        this.step(id, 'context', {
-          status: 'complete',
-          summary: `${context.included} current records sent · ${context.historyTurns} earlier turns · ${context.inputTokens.toLocaleString()} input tokens`,
-          data: { ...details, submitted: true, request: structuredClone(request) },
-        });
-        this.step(id, 'answer', {
-          status: 'running',
-          summary: 'Answering from relevant candidates…',
-        });
-      },
-    });
-    // Show progress while streaming; only complete answers enter the conversation.
-    const { raw, finishReason, usage } = await readCompletion(reply, (progress) =>
-      this.updateMessage(id, progress),
-    );
-    signal.throwIfAborted();
-    this.step(id, 'answer', { data: { raw, finishReason, usage } });
+    let firstAttempt: StepData['firstAttempt'];
+    const generate = async (attempt: typeof context) => {
+      const { messages, ...details } = attempt;
+      this.updateMessage(id, { context: details });
+      this.step(id, 'context', { data: { messages, ...details } });
+      this.update({
+        progressText: firstAttempt
+          ? 'Writing a shorter answer…'
+          : `${lease.model.shortLabel} is answering your question…`,
+      });
+      const stream = this.local.completePrivate(messages, {
+        signal,
+        lease,
+        generation: attempt.generation,
+        onRequest: (request) => {
+          this.updateMessage(id, {
+            context: { ...details, submitted: true },
+            evidenceAnswer: true,
+          });
+          this.step(id, 'context', {
+            status: 'complete',
+            summary: `${attempt.included} additional records sent · ${attempt.historyTurns} earlier turns · ${attempt.inputTokens.toLocaleString()} input tokens`,
+            data: { ...details, submitted: true, request: structuredClone(request) },
+          });
+          this.step(id, 'answer', {
+            status: 'running',
+            summary: firstAttempt ? 'Writing a shorter answer…' : 'Writing the reply…',
+            data: firstAttempt ? { firstAttempt } : undefined,
+          });
+        },
+      });
+      const reply = await readCompletion(stream, (progress) => this.updateMessage(id, progress));
+      signal.throwIfAborted();
+      return reply;
+    };
+    let result = await generate(context);
+    if (result.finishReason === 'length') {
+      this.step(id, 'answer', { data: { ...result } });
+      // One fresh answer, using the original plan and records. Never continue a looping draft.
+      const retry = await fitShortRetry(
+        this.local.countPromptTokens,
+        lease.model,
+        context,
+        this.history.at(-1),
+      );
+      signal.throwIfAborted();
+      if (retry) {
+        firstAttempt = { ...result, messages: context.messages };
+        this.updateMessage(id, { content: '', finishReason: undefined, usage: undefined });
+        this.step(id, 'answer', { data: { firstAttempt } });
+        result = await generate(retry);
+      }
+    }
+    const { raw, finishReason, usage } = result;
+    const answerData = { ...result, ...(firstAttempt && { firstAttempt }) };
+    this.step(id, 'answer', { data: answerData });
+    if (finishReason === 'length')
+      throw new Error('The model reached a token limit before finishing its answer.');
     if (finishReason !== 'stop' || !raw.trim())
       throw new Error('The local answer did not finish normally. Please try again.');
-    // Store complete generated exchanges; source records are fetched for each new question.
+    // Only completed exchanges enter the conversation history.
     this.history.push({
       identity: prepared.identity,
       question,
       answer: raw,
+      firstRecord: context.recordReference.records[0],
     });
     this.updateMessage(id, {
       status: 'complete',
@@ -622,8 +687,8 @@ export class ChatSession {
     });
     this.step(id, 'answer', {
       status: 'complete',
-      summary: 'Answered directly from the supplied candidates',
-      data: { raw, finishReason, usage },
+      summary: 'Answer generated on this device',
+      data: answerData,
     });
   }
   end(id: number, status: StepStatus, reason?: string) {

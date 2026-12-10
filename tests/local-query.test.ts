@@ -8,7 +8,7 @@ import { LocalModelSession } from '../src/lib/local-model-session.ts';
 import { ChatSession } from '../src/lib/chat-session.ts';
 import { parseLocalQuery, buildLocalQueryContext } from '../src/lib/local-query.ts';
 import { QUERY_SCHEMA } from '../src/config/query-schema.ts';
-import { buildAnswerContext } from '../src/lib/answer-context.ts';
+import { buildAnswerContext, fitShortRetry } from '../src/lib/answer-context.ts';
 import { fitConversation } from '../src/lib/conversation-context.ts';
 import { LOCAL_MODELS } from '../src/config/models/index.ts';
 
@@ -139,7 +139,7 @@ test('general questions and clarifications use the same search path, preserving 
     { role: 'user', content: 'What is a chromosome?' },
     { role: 'assistant', content: 'A chromosome contains DNA.' },
   ]);
-  assert.match(h.requests[3]!.messages.at(-1)!.content, /Question: Explain that more simply/);
+  assert.match(h.requests[3]!.messages.at(-1)!.content, /Explain that more simply\.$/);
   assert.equal(h.session.state.messages.at(-1)!.context!.included, 5);
   await h.session.send('What is an allele?');
   assert.equal(h.requests[5]!.messages.length, 6);
@@ -196,11 +196,14 @@ test('both query planning and answering retain complete conversation across topi
   );
   await h.session.send('Overview');
   const first = h.session.state.messages.at(-1)!;
-  assert.deepEqual(
-    first.context!.recordReference.records.map((r) => r.gene),
-    ['FIXTURE30', 'FIXTURE1', 'FIXTURE2'],
+  assert.deepEqual(first.context!.recordReference.records, []);
+  assert.equal(first.journey!.steps.find((step) => step.id === 'semantic')!.status, 'skipped');
+  assert.equal(
+    first.journey!.steps.find((step) => step.id === 'context')!.data!.catalogSummary,
+    buildCatalogSummary(rows),
   );
-  assert.match(h.requests[1]!.messages.at(-1)!.content, /Record order: catalog review priority/);
+  assert.equal(h.requests[1]!.messages.at(-1)!.content, 'Overview');
+  assert.ok(h.requests[1]!.messages[0]!.content.includes(buildCatalogSummary(rows)));
   await h.session.send('Tell me more about that variant');
   assert.deepEqual(h.operations, ['score']);
   assert.deepEqual(h.requests[3]!.messages.slice(1, -1), [
@@ -212,7 +215,10 @@ test('both query planning and answering retain complete conversation across topi
     assert.ok(
       JSON.stringify(h.requests[index]!.messages).includes('UNVERIFIED_INTERPRETATION_SENTINEL'),
     );
-  assert.equal(JSON.parse(h.requests[5]!.messages.at(-1)!.content.split('\n')[1]!).length, 5);
+  assert.equal(
+    h.requests[5]!.messages.at(-1)!.content.split('This variant is recorded').length - 1,
+    5,
+  );
   await h.session.send('Overview again');
   assert.deepEqual(h.operations, ['score', 'score']);
   assert.equal(h.requests[7]!.messages.length, 8);
@@ -366,7 +372,7 @@ test('a supplied topic triggers search with catalog totals for planning and full
     assert.ok(plannerMessages[0]!.content.startsWith(totals));
     assert.doesNotMatch(plannerMessages[0]!.content, /Variants prioritized for review|FIXTURE/);
     assert.deepEqual(plannerMessages[1], { role: 'user', content: question });
-    assert.ok(h.requests[1]!.messages.at(-1)!.content.includes(summary));
+    assert.ok(h.requests[1]!.messages[0]!.content.includes(summary));
     assert.equal(
       h.session.state.messages.at(-1)!.journey!.steps.find((s) => s.id === 'query')!.data!
         .catalogSummary,
@@ -399,12 +405,12 @@ test('WebLLM profiles use the same query prompt, grammar and native context cap'
 });
 
 test('invalid plans fail visibly before semantic scoring or answering', async () => {
-  const h = await harness([plan('   ')]);
+  const h = await harness([plan('   '), plan('   ')]);
   await h.session.send('Broad-looking wording');
   assert.match(h.session.state.error!.message, /invalid search plan/);
   assert.equal(h.preparations(), 1);
   assert.deepEqual(h.operations, []);
-  assert.equal(h.requests.length, 1);
+  assert.equal(h.requests.length, 2);
   assert.equal(h.session.history.length, 0);
 });
 
@@ -435,22 +441,134 @@ test('a truncated plan is inspectable but never used for retrieval or shown as t
 test('unfinished answers never enter conversation history', async () => {
   const h = await harness(
     [plan('general explanation')],
-    [{ raw: 'Incomplete text', finish: 'length' as const }],
+    [
+      { raw: 'First draft', finish: 'length' },
+      { raw: 'Incomplete text', finish: 'length' },
+    ],
   );
   await h.session.send('Explain a concept');
+  assert.match(h.session.state.error!.message, /token limit before finishing its answer/);
   assert.equal(h.session.state.messages.at(-1)!.status, 'error');
   assert.equal(h.session.history.length, 0);
+  assert.equal(h.requests.length, 3);
+  const attempt = h.session.state.messages
+    .at(-1)!
+    .journey!.steps.find((step) => step.id === 'answer')!.data;
+  assert.equal(attempt?.firstAttempt?.raw, 'First draft');
+  assert.equal(attempt?.raw, 'Incomplete text');
   for (const reply of [
     { raw: 'Partial answer', finish: 'length' as const },
     { raw: '', finish: 'stop' as const },
   ]) {
-    const r = await harness([plan('FIXTURE30')], [reply]);
+    const r = await harness([plan('FIXTURE30')], [reply, reply]);
     await r.session.send('Review my findings');
     assert.equal(r.session.state.messages.at(-1)!.status, 'error');
     assert.equal(r.session.state.messages.at(-1)!.content, reply.raw);
     assert.equal(r.session.history.length, 0);
     assert.equal(r.session.local.state.reserved, false);
   }
+});
+
+test('a genuine answer cutoff retries once, without a new plan, search or partial history', async () => {
+  const h = await harness(
+    [plan('variant'), { overview: true }],
+    [
+      answer('Earlier call.'),
+      { raw: 'Unfinished draft.', finish: 'length' },
+      answer('Complete answer.'),
+    ],
+  );
+  await h.session.send('Which alleles were called?');
+  await h.session.send('Explain those two sequences.');
+  assert.deepEqual(h.operations, ['score']);
+  assert.equal(h.requests.length, 5);
+  const original = h.requests[3]!;
+  const retry = h.requests[4]!;
+  assert.equal(retry.max_tokens, original.max_tokens);
+  assert.equal(retry.temperature, original.temperature);
+  assert.equal(retry.messages.length, original.messages.length);
+  assert.equal(original.messages[1]!.content, 'Which alleles were called?');
+  assert.match(retry.messages[1]!.content, /FIXTURE1/);
+  assert.doesNotMatch(retry.messages[1]!.content, /FIXTURE2/);
+  assert.deepEqual(retry.messages.slice(2), original.messages.slice(2));
+  assert.equal(
+    retry.messages.some(({ content }) => content.includes('Unfinished draft.')),
+    false,
+  );
+  assert.deepEqual(
+    h.session.history.map(({ answer }) => answer),
+    ['Earlier call.', 'Complete answer.'],
+  );
+  const step = h.session.state.messages.at(-1)!.journey!.steps.find(({ id }) => id === 'answer')!;
+  assert.equal(step.data?.firstAttempt?.raw, 'Unfinished draft.');
+  assert.deepEqual(step.data?.firstAttempt?.messages, original.messages);
+  assert.equal(step.data?.finishReason, 'stop');
+});
+
+test('stopping before a shorter reply starts keeps the initial cutoff in its own attempt', async () => {
+  const { session } = await harness(
+    [plan('record')],
+    [{ raw: 'Initial draft.', finish: 'length' }],
+  );
+  const unsubscribe = session.subscribe(() => {
+    const message = session.state.messages.at(-1);
+    if (message?.journey?.steps.find(({ id }) => id === 'answer')?.data?.firstAttempt) {
+      unsubscribe();
+      session.stop();
+    }
+  });
+  await session.send('Tell me about this record');
+  const message = session.state.messages.at(-1)!;
+  assert.equal(message.status, 'stopped');
+  assert.equal(message.content, '');
+  assert.equal(message.finishReason, undefined);
+  assert.equal(message.usage, undefined);
+  assert.equal(session.history.length, 0);
+  assert.equal(message.journey!.steps.at(-1)!.data?.firstAttempt?.raw, 'Initial draft.');
+});
+
+test('a shorter retry keeps the fitted history and skips extra evidence when the token budget is full', async () => {
+  const model = LOCAL_MODELS[0]!;
+  const original = await buildAnswerContext(
+    testTokenCount,
+    'Find a variant',
+    rows,
+    { matches: rows },
+    model,
+    plan('variant'),
+  );
+  const previous = {
+    question: 'Find a variant',
+    answer: 'Previous answer.',
+    firstRecord: original.recordReference.records[0],
+  };
+  const context = await buildAnswerContext(
+    testTokenCount,
+    'Explain',
+    [],
+    { matches: rows },
+    model,
+    { overview: true },
+    { history: [previous] },
+  );
+  const withinBudget = await fitShortRetry(
+    async (r) =>
+      r.messages[1]!.content === previous.question
+        ? context.inputTokenLimit
+        : context.inputTokenLimit + 1,
+    model,
+    context,
+    previous,
+  );
+  assert.ok(withinBudget);
+  assert.deepEqual(withinBudget.messages.slice(1), context.messages.slice(1));
+  assert.equal(withinBudget.responseTokenLimit, context.responseTokenLimit);
+  assert.equal(
+    await fitShortRetry(async () => context.inputTokenLimit + 1, model, context, previous),
+    null,
+  );
+  const specific = await fitShortRetry(testTokenCount, model, original, previous);
+  assert.deepEqual(specific?.messages.slice(1), original.messages.slice(1));
 });
 
 test('stopping a visible answer keeps its partial text out of the next exchange', async () => {
@@ -505,14 +623,12 @@ test('one answer call receives five candidates and publishes only the generated 
   assert.equal(h.session.state.error, null);
   assert.equal(h.requests.length, 2, 'One query call and one answer call; no selector');
   const request = h.requests[1]!;
-  const records = JSON.parse(request.messages.at(-1)!.content.split('\n')[1]!);
-  assert.deepEqual(
-    records.map((r: { gene: { name: string } | null }) => r.gene?.name),
-    rows.slice(0, 5).map((r) => r.gene),
-  );
+  const latest = request.messages.at(-1)!.content;
+  for (const row of rows.slice(0, 5)) assert.ok(latest.includes(`[${row.gene}](`));
+  assert.equal(latest.split('This variant is recorded').length - 1, 5);
   assert.equal(request.response_format, undefined);
   assert.deepEqual(request.extra_body, { enable_thinking: false });
-  assert.equal(request.messages[0]!.content, ANSWER_PROMPT);
+  assert.equal(request.messages[0]!.content, ANSWER_PROMPT + '\n\n' + buildCatalogSummary(rows));
   assert.equal(
     h.session.state.messages.at(-1)!.content,
     response,
@@ -542,6 +658,7 @@ test('answers retain generated Markdown as history and add fresh records; clear 
     identity: h.session.history[0]!.identity,
     question: 'Find records',
     answer: response,
+    firstRecord: h.session.state.messages.at(-1)!.context!.recordReference.records[0],
   });
   assert.equal(h.session.state.messages.at(-1)!.content, response);
   await h.session.send('Explain this record');

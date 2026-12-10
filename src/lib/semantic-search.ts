@@ -10,9 +10,18 @@ export function searchDocument(row: Partial<CatalogRow>) {
   // Search identifies the subject. Full annotations, including frequencies,
   // classifications and review information, remain in the answer's source records.
   return [
-    row.conditions && `Conditions: ${readable(row.conditions).replaceAll('|', '; ')}.`,
     row.gene && `Gene: ${readable(row.gene).replaceAll('|', ', ')}.`,
     rsIds && `Variant: ${rsIds.replaceAll('|', ', ')}.`,
+    row.conditions && `Conditions: ${readable(row.conditions).replaceAll('|', '; ')}.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function identifierPassage(row: Partial<CatalogRow>) {
+  return [
+    row.variationid && `ClinVar variation ${row.variationid}.`,
+    row.chrom && row.pos && `chr${row.chrom}:${row.pos}.`,
   ]
     .filter(Boolean)
     .join(' ');

@@ -42,18 +42,22 @@ export function RequestDiagram({ message, selected }: { message: ChatMessage; se
       illustration: 'search' as const,
       tone: tones.violet,
       description: plan?.overview
-        ? ['Use the leading matches', 'in catalog review order.']
+        ? ['Use the summary prepared', 'with the catalog.']
         : ['Order matches by similarity', 'to the search topic.'],
-      value: `${count(steps.semantic.data?.total)} matches considered`,
-      detail: `Up to ${context?.maxNewRecords ?? recordLimit(plan)} new records for the answer.`,
+      value: plan?.overview
+        ? 'Catalog summary'
+        : `${count(steps.semantic.data?.total)} matches considered`,
+      detail: plan?.overview
+        ? 'Includes group totals and priority examples.'
+        : `Up to ${context?.maxNewRecords ?? recordLimit(plan)} new records for the answer.`,
     },
     {
       step: steps.context,
       title: 'Prepare the model input',
       illustration: 'input' as const,
       tone: tones.amber,
-      description: ['Question, summary, conversation', 'and candidate records.'],
-      value: `${count(context?.included)} candidate records`,
+      description: ['Question, conversation and', 'supporting information.'],
+      value: `${count(context?.included)} additional records`,
       detail: context
         ? `Earlier exchanges: ${count(context.historyTurns)} · ${context.submitted ? 'passed to the model' : 'not passed yet'}`
         : 'Fits within the model’s available space.',
@@ -63,8 +67,8 @@ export function RequestDiagram({ message, selected }: { message: ChatMessage; se
       title: 'Build the answer',
       illustration: 'answer' as const,
       tone: tones.green,
-      description: ['The local model answers using', 'conversation and relevant records.'],
-      value: 'One answer call',
+      description: ['The local model writes', 'a reply to your question.'],
+      value: steps.answer.data?.firstAttempt ? 'Second answer attempt' : 'Streamed Markdown',
       detail: 'Details and links come from source records.',
     },
   ];

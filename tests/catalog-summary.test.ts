@@ -41,7 +41,7 @@ test('the three leading variants use Genomewalk review group, stars, disease cla
       .split('Review first (4 variants, 3 shown)\n')[1]!
       .split('\n\n')[0]!
       .split('\n')
-      .map((line) => line.split(' | ')[0]),
+      .map((line) => line.match(/^\[([^\]]+)\]/)?.[1]),
     ['lp4', 'p2', 'tied'],
   );
   assert.match(summary, /Review first 4, Less-reviewed disease claims 1, Other ClinVar matches 1/);
@@ -64,9 +64,9 @@ test('summary counts the whole pool and adds one example per remaining category,
   const summary = buildCatalogSummary(records);
   for (const expected of [
     'Total variants: 5',
-    'Distinct named genes: 3. Variants without a supplied gene: 1.',
+    'Variants with a named gene: 4. Variants without a supplied gene: 1. Distinct named genes: 3.',
     'Disease evidence 3, Drug response 1, Associations 1, Traits 1, Other 1',
-    'With overall gnomAD frequency: 2. With linked publications: 1.',
+    'With overall gnomAD frequency: 2. Missing an overall frequency: 3. With linked publications: 1.',
     '3: 1, 2: 1, 1: 0, 0: 2, unknown: 1',
     'A rs15 | Pathogenic | 2 | one (+1 more)',
     'Likely pathogenic; protective | 0',
@@ -75,8 +75,8 @@ test('summary counts the whole pool and adds one example per remaining category,
     'Drug response example\nC rs16',
     'Other example\nD',
   ])
-    assert.ok(summary.includes(expected), expected);
-  assert.equal(summary.match(/rs16/g)?.length, 1);
+    assert.ok(summary.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').includes(expected), expected);
+  assert.equal(summary.match(/\[rs16\]/g)?.length, 1);
   assert.doesNotMatch(summary, /Traits example|Associations example|null|undefined/);
 });
 
@@ -94,4 +94,13 @@ test('empty pools have explicit zero coverage; long fields are deferred to detai
   assert.match(summary, /see full record/);
   assert.doesNotMatch(summary, /Starting query/);
   assert.doesNotMatch(summary, /LLLLLL/);
+});
+
+test('the summary identifies a public example and keeps an uploaded filename out of the prompt', () => {
+  const label = 'Sample 42';
+  assert.match(
+    buildCatalogSummary([], { kind: 'example', label }),
+    /matched variants in Sample 42/,
+  );
+  assert.equal(buildCatalogSummary([], { kind: 'upload', label }), buildCatalogSummary([]));
 });

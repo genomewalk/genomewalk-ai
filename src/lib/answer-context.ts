@@ -8,14 +8,28 @@ import type {
   SamplingEdits,
 } from './types.ts';
 import { localModelRequest } from './local-model-request.ts';
+import { markdownLink } from './local-evidence.ts';
 import { compactMatch } from './match-reference.ts';
 import { buildCatalogSummary } from './catalog-summary.ts';
-import { ANSWER_PROMPT } from '../prompts/answer.ts';
-import { recordLimit, EVIDENCE_ANSWER } from '../config/evidence-answer.ts';
+import { ANSWER_PROMPT, SHORT_RETRY_PROMPT } from '../prompts/answer.ts';
+import { recordLimit, EVIDENCE_ANSWER, PAPER_LINK_LIMIT } from '../config/evidence-answer.ts';
 import { fitConversation, ContextBudgetExceeded } from './conversation-context.ts';
 import type { ConversationTurn } from './conversation-context.ts';
 import { buildReferenceRecord, buildAnswerReference } from './evidence-answer.ts';
 import type { PublicationLabels } from '../vendor/genomewalk/catalogues/publication-format.ts';
+
+function recordTexts(records: ReferenceRecord[]) {
+  return buildAnswerReference({ records }).records.map((record) => {
+    const heading = [record.gene, ...record.variants, record.clinvar, record.gnomad]
+      .filter((source) => source !== null)
+      .map(({ name, link }) => markdownLink(name, link))
+      .join(' · ');
+    const papers = record.papers
+      .slice(0, PAPER_LINK_LIMIT)
+      .map(({ name, link }) => markdownLink(name, link));
+    return [heading, record.description, ...papers].filter(Boolean).join('\n');
+  });
+}
 
 export async function buildAnswerContext(
   countPromptTokens: CountPromptTokens,
@@ -39,31 +53,34 @@ export async function buildAnswerContext(
   } = {},
 ) {
   const limit = recordLimit(plan);
-  if (!Number.isInteger(maxNewRecords) || maxNewRecords < 1 || maxNewRecords > limit)
-    throw new Error(`New-record limit must be an integer from 1 to ${limit}.`);
+  if (
+    !Number.isInteger(maxNewRecords) ||
+    maxNewRecords < (plan.overview ? 0 : 1) ||
+    maxNewRecords > limit
+  )
+    throw new Error(
+      `New-record limit must be an integer from ${plan.overview ? 0 : 1} to ${limit}.`,
+    );
   const records: ReferenceRecord[] = [];
   const consideredRows: { citation: string; gene?: string; status: string }[] = [];
   const fit = (candidates: ReferenceRecord[], turns: ConversationTurn[]) =>
     fitConversation(countPromptTokens, turns, profile, {
-      system: ANSWER_PROMPT,
+      system: [ANSWER_PROMPT, summary].join('\n\n'),
       question: [
-        `Matched variant records:\n${JSON.stringify(buildAnswerReference({ records: candidates }).records)}`,
-        summary,
-        plan.query ? `Search topic: ${plan.query}` : 'Record order: catalog review priority.',
-        `Question: ${question}`,
+        ...recordTexts(candidates),
+        candidates.length && plan.query ? `Search topic: ${plan.query}\n\n${question}` : question,
       ].join('\n\n'),
       generation: { max_tokens: EVIDENCE_ANSWER.maxTokens, ...settings },
     });
 
-  // Give complete records priority over conversation history.
   for (const row of rows.slice(0, maxNewRecords)) {
+    const record = buildReferenceRecord(
+      compactMatch(row),
+      `v${records.length + 1}`,
+      publicationLabels,
+    );
     let status = 'included';
     try {
-      const record = buildReferenceRecord(
-        compactMatch(row),
-        `v${records.length + 1}`,
-        publicationLabels,
-      );
       await fit([...records, record], []);
       records.push(record);
     } catch (error) {
@@ -74,41 +91,41 @@ export async function buildAnswerContext(
   }
 
   const context = await fit(records, history);
-  const headings = buildAnswerReference({ records }).records.flatMap((record) => {
-    const links = [record.gene, ...record.variants, record.clinvar, record.gnomad]
-      .filter((source) => source !== null)
-      .map(({ name, link }) => {
-        const label = name.replace(/[\\[\]*_`~]/g, (char) => '\\' + char);
-        const url = link.replace(/[\\()]/g, (char) => '\\' + char);
-        return `[${label}](${url})`;
-      });
-    return links.length ? [`### ${links.join(' · ')}`] : [];
-  });
-
-  // Supply copyable links only in spare space after fitting the original records and history.
-  if (headings.length) {
-    const latest = context.messages.at(-1)!;
-    const content = [
-      latest.content,
-      headings.join('\n'),
-      'Copy each relevant linked heading in full. Below it, use concise plain-text bullets without bracketed source labels.',
-    ].join('\n\n');
-    const messages = [...context.messages.slice(0, -1), { ...latest, content }];
-    const inputTokens = await countPromptTokens(
-      localModelRequest(profile, messages, context.generation),
-    );
-    if (inputTokens <= context.inputTokenLimit) {
-      context.messages = messages;
-      context.inputTokens = inputTokens;
-    }
-  }
-
   return {
     ...context,
+    catalogSummary: summary,
     recordReference: { records },
     included: records.length,
     omitted: rows.length - records.length,
     maxNewRecords,
     consideredRows,
   };
+}
+
+export async function fitShortRetry(
+  countPromptTokens: CountPromptTokens,
+  profile: ModelProfile,
+  context: Awaited<ReturnType<typeof buildAnswerContext>>,
+  previous?: ConversationTurn,
+) {
+  const messages = [...context.messages];
+  messages[0] = {
+    role: 'system',
+    content: [SHORT_RETRY_PROMPT, context.catalogSummary].join('\n\n'),
+  };
+  const measure = () => countPromptTokens(localModelRequest(profile, messages, context.generation));
+  // If the previous exchange supplied the only source, restore it in that exchange.
+  // Keep every already-fitted question and the full output allowance.
+  if (!context.included && context.historyTurns && previous?.firstRecord) {
+    const index = messages.length - 3;
+    messages[index] = {
+      role: 'user',
+      content: [recordTexts([previous.firstRecord])[0], previous.question].join('\n\n'),
+    };
+    const inputTokens = await measure();
+    if (inputTokens <= context.inputTokenLimit) return { ...context, messages, inputTokens };
+    messages[index] = context.messages[index]!;
+  }
+  const inputTokens = await measure();
+  return inputTokens <= context.inputTokenLimit ? { ...context, messages, inputTokens } : null;
 }

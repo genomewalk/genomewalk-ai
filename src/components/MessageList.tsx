@@ -67,6 +67,9 @@ const ConversationMessage = memo(function ConversationMessage({
 }) {
   const isAssistant = message.role === 'assistant';
   const streaming = message.status === 'streaming';
+  const retried = message.journey?.steps.some(
+    (step) => step.id === 'answer' && step.data?.firstAttempt,
+  );
   const showBubble = !streaming || Boolean(message.content);
   return (
     <article
@@ -88,7 +91,9 @@ const ConversationMessage = memo(function ConversationMessage({
               : message.status === 'stopped'
                 ? 'Stopped'
                 : message.evidenceAnswer
-                  ? 'From matched records'
+                  ? message.context?.included === 0
+                    ? 'From catalog summary'
+                    : 'From matched records'
                   : 'Generated on your device'}
           </span>
         </div>
@@ -124,8 +129,22 @@ const ConversationMessage = memo(function ConversationMessage({
           {message.model?.weightsFile ? 'LiteRT-LM' : 'WebLLM'}.
         </p>
       )}
+      {retried && (streaming || message.status === 'complete') && (
+        <p className="message-note">
+          {streaming
+            ? 'The first draft reached its limit. Writing a shorter answer…'
+            : 'A shorter reply was generated after the first draft reached its limit.'}
+        </p>
+      )}
       {message.status === 'error' && (
-        <p className="message-note">This reply failed. This turn is excluded from local history.</p>
+        <p className="message-note">
+          {message.finishReason === 'length'
+            ? retried
+              ? 'Both attempts reached the output limit.'
+              : 'This answer reached its output limit.'
+            : 'This reply failed.'}{' '}
+          This turn is excluded from local history.
+        </p>
       )}
     </article>
   );

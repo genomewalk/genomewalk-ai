@@ -40,6 +40,12 @@ export interface StepData extends Partial<AnswerContext> {
   rows?: RankedRecord[];
   scores?: RankedHit[];
   messages?: ModelMessage[];
+  firstAttempt?: {
+    messages: ModelMessage[];
+    raw: string;
+    usage?: ModelChunk['usage'];
+    finishReason?: ModelChunk['choices'][number]['finish_reason'];
+  };
   raw?: string;
   finishReason?: ModelChunk['choices'][number]['finish_reason'];
   usage?: ModelChunk['usage'];

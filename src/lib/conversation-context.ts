@@ -1,10 +1,17 @@
-import type { Generation, ModelMessage, ModelProfile, CountPromptTokens } from './types.ts';
+import type {
+  Generation,
+  ReferenceRecord,
+  ModelMessage,
+  ModelProfile,
+  CountPromptTokens,
+} from './types.ts';
 import { localModelRequest } from './local-model-request.ts';
 
 export interface ConversationTurn {
   question: string;
   answer: string;
   identity?: string;
+  firstRecord?: ReferenceRecord;
 }
 
 export class ContextBudgetExceeded extends Error {
