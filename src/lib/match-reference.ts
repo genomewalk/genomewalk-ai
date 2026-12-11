@@ -47,12 +47,18 @@ function describeCall(
     copies !== null && Number.isInteger(copies) && copies >= 0
       ? `This call has ${copies} ${copies === 1 ? 'copy' : 'copies'} of the ClinVar ${allele} allele.`
       : `The copy count for the ClinVar ${allele} allele is not supplied.`;
-  const zygosity = {
-    heterozygous: 'The call is heterozygous (two different alleles).',
-    homozygous: 'The call is homozygous (two identical alleles).',
-    haploid_call: 'This is a haploid call (one called allele).',
-    unknown: 'Zygosity is not established.',
-  }[genotype.zygosity];
+  if (genotype.alleles?.length === 2) {
+    const separator = separators[0] ?? '/';
+    const phase =
+      separator === '|'
+        ? 'The | marks phased haplotype order within a phase set. Parent of origin is unspecified.'
+        : 'The / marks an unphased call. Haplotype order is unspecified.';
+    return `${observed} ${count} The call is ${genotype.zygosity} (${genotype.alleles.join(' and ')}). ${phase}`;
+  }
+  const zygosity =
+    genotype.zygosity === 'haploid_call'
+      ? 'This is a haploid call (one called allele).'
+      : 'Zygosity is not established.';
   return `${observed} ${count} ${zygosity}`;
 }
 

@@ -166,7 +166,7 @@ test('readable input preserves actual evidence and every source link without int
   assert.deepEqual(compact.conflictingClassifications, ['Uncertain significance', 'Benign']);
   assert.equal(
     compact.yourCall,
-    'The sample genotype is C/T. This call has 1 copy of the ClinVar T allele. The call is heterozygous (two different alleles).',
+    'The sample genotype is C/T. This call has 1 copy of the ClinVar T allele. The call is heterozygous (C and T). The / marks an unphased call. Haplotype order is unspecified.',
   );
   assert.equal(compact.clinvar, '“Conflicting classifications” for the T allele.');
   assert.equal(compact.sources.ClinVar, 'https://www.ncbi.nlm.nih.gov/clinvar/variation/1/');
@@ -317,7 +317,7 @@ test('field descriptions keep calls, classification conflicts and unknown review
   );
   assert.equal(
     reference.yourCall,
-    'The sample genotype is A/A. This call has 2 copies of the ClinVar A allele. The call is homozygous (two identical alleles).',
+    'The sample genotype is A/A. This call has 2 copies of the ClinVar A allele. The call is homozygous (A and A). The / marks an unphased call. Haplotype order is unspecified.',
   );
   assert.deepEqual(reference.conflictingClassifications, [
     'Uncertain significance (2)',
@@ -330,7 +330,11 @@ test('field descriptions keep calls, classification conflicts and unknown review
   );
   assert.match(
     compactMatch({ ...row, call: { ...row.call, gt: '1|0', alleles: ['TG', 'T'] } }).yourCall,
-    /sample genotype is TG\|T\./,
+    /sample genotype is TG\|T\..*heterozygous \(TG and T\)\. The \| marks phased haplotype order within a phase set\./,
+  );
+  assert.match(
+    compactMatch({ ...row, call: { ...row.call, gt: '1|1' } }).yourCall,
+    /sample genotype is A\|A\..*homozygous \(A and A\)\. The \| marks phased haplotype order/,
   );
   const missing = compactMatch({
     ...row,
